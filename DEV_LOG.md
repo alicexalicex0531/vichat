@@ -721,4 +721,37 @@ Vi 需求：角色扮演缺「這一窗要演什麼戲」的提示區 — 同角
 
 ---
 
+## 2026-07-17 — Day 7（續4）：Netlify 部署準備
+
+Vi 要把電腦網頁版擺上 Netlify（localhost 之後可能要讓給別的用途 + 推廣給 iPhone 朋友）。
+
+### 安全性確認
+- 全專案 grep 無硬編碼金鑰 ✅ — API Key 只存使用者瀏覽器 localStorage，不進程式碼
+- 部署只上傳 App 外殼（HTML/JS/CSS），零把金鑰
+
+### 建置的東西
+1. **`.gitignore` 補強** — 排除 node_modules、dist、apk-output、*.apk、android 建置產物與機器專屬設定
+2. **`netlify.toml`** — build `npm run build`、publish `dist`、functions 目錄
+3. **`netlify/functions/proxy.mjs`** — 正式版 CORS 代理（Netlify Function）
+   - 對應開發時 vite.config.ts 的 corsProxyPlugin，讓部署後也能連 Nvidia/Pioneer
+   - `config.path = '/__cors_proxy__'` — 跟開發版同路徑，前端零改動
+   - 只白名單轉發必要 headers；金鑰即時轉發不儲存
+4. **`httpFetch.ts`** — 移除 DEV-only 限制，直連失敗一律 fallback 到 `/__cors_proxy__`
+   - 開發：Vite middleware；部署：Netlify function（同路徑，無縫）
+   - CORS-friendly 來源（OpenRouter/Cerebras）仍直連，不經代理
+
+### Git
+- `git init` + 首次 commit（branch `main`，104 檔，無建置產物）
+- 本地 git 身分設為 Vi / vichat@local（Vi 可自行更改）
+- ⚠️ `gh` CLI 未安裝 → 推 GitHub + 連 Netlify 由 Vi 手動完成
+
+### HashRouter 優勢
+- App 早在 Day 1 就用 HashRouter（為了 Capacitor）→ 靜態網站路由天生沒問題，不需 SPA redirect
+
+### 待 Vi 操作
+- [ ] 在 GitHub 建 repo → push
+- [ ] Netlify「New site from Git」→ 選 repo（設定會自動從 netlify.toml 讀取）
+
+---
+
 *日誌格式：每次開工前先讀此檔，了解上次進度與待辦事項。*
