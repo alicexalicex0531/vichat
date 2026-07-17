@@ -1,0 +1,602 @@
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { useChatStore } from '../store/chatStore';
+import { useSettingsStore } from '../store/settingsStore';
+import { useCharacterStore } from '../store/characterStore';
+import { usePersonaStore } from '../store/personaStore';
+import { useWorldBookStore } from '../store/worldBookStore';
+import { useMemoryStore } from '../store/memoryStore';
+import { getTriggeredEntries, getTriggeredMemories } from '../utils/worldbook';
+import { sendMessage, summarizeChat, extractMemories } from '../utils/openrouter';
+import { downloadMarkdown } from '../utils/export';
+import MessageBubble from './MessageBubble';
+import type { Message, MessageContent } from '../types';
+
+interface FileAttachment {
+  file: File;
+  type: 'image' | 'document';
+  preview?: string;
+  extractedText?: string;
+}
+
+function generateId(): string {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// 觸控裝置（手機/平板）沒有實體 Shift 鍵，Enter 應該換行、用送出鈕送出。
+// 桌機（精細指標）維持 Enter 送出、Shift+Enter 換行。
+function detectTouchDevice(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(pointer: coarse)').matches;
+}
+
+export default function ChatWindow() {
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<FileAttachment[]>([]);
+  const [isTouch] = useState(detectTouchDevice);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const { sessions, activeChatId, addMessage, createSession, updateSessionTitle, updateSessionScenario, updateSessionSummary, clearSessionSummary } = useChatStore();
+  const { settings } = useSettingsStore();
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [summarizing, setSummarizing] = useState(false);
+  const [showSummary, setShowSummary] = useState(false);
+  const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
+  const [showScenarioEditor, setShowScenarioEditor] = useState(false);
+  const [scenarioDraft, setScenarioDraft] = useState('');
+
+  const activeSession = sessions.find((s) => s.id === activeChatId);
+  const { characters } = useCharacterStore();
+  const activeCharacter = activeSession?.characterId
+    ? characters.find((c) => c.id === activeSession.characterId)
+    : undefined;
+  const { personas, activePersonaId } = usePersonaStore();
+  const activePersona = activeCharacter && activePersonaId
+    ? personas.find((p) => p.id === activePersonaId)
+    : undefined;
+
+  const startEditingTitle = () => {
+    if (activeSession) {
+      setTitleDraft(activeSession.title);
+      setIsEditingTitle(true);
+    }
+  };
+
+  const saveTitle = () => {
+    const trimmed = titleDraft.trim();
+    if (activeSession && trimmed) {
+      updateSessionTitle(activeSession.id, trimmed);
+    }
+    setIsEditingTitle(false);
+  };
+
+  const handleExport = () => {
+    if (activeSession) {
+      downloadMarkdown(activeSession);
+    }
+  };
+
+  const openScenarioEditor = () => {
+    if (!activeSession) return;
+    setScenarioDraft(activeSession.scenarioPrompt || '');
+    setShowScenarioEditor(true);
+  };
+
+  const saveScenario = () => {
+    if (activeSession) {
+      updateSessionScenario(activeSession.id, scenarioDraft);
+    }
+    setShowScenarioEditor(false);
+  };
+
+  const handleSummarize = async () => {
+    if (!activeSession || summarizing) return;
+    setSummarizing(true);
+    setError(null);
+    try {
+      const latestSettings = useSettingsStore.getState().settings;
+      // 用摘要前的 session 快照，讓摘要與記憶抽取讀同一段「新訊息」範圍
+      const sessionSnapshot = activeSession;
+      const { summary, upToMessageId } = await summarizeChat(sessionSnapshot, latestSettings);
+      updateSessionSummary(sessionSnapshot.id, summary, upToMessageId);
+      setShowSummary(true);
+
+      // 順便自動抽取記憶（失敗不影響摘要）
+      try {
+        const extracted = await extractMemories(sessionSnapshot, latestSettings);
+        if (extracted.length > 0) {
+          const memStore = useMemoryStore.getState();
+          let added = 0;
+          for (const m of extracted) {
+            const dup = memStore.entries.some(
+              (e) => e.name === m.name && (e.characterId ?? null) === (sessionSnapshot.characterId ?? null),
+            );
+            if (!dup) {
+              memStore.addEntry({
+                ...m,
+                enabled: true,
+                source: 'auto',
+                sessionId: sessionSnapshot.id,
+                characterId: sessionSnapshot.characterId,
+              });
+              added++;
+            }
+          }
+          if (added > 0) {
+            setMemoryNotice(`🧠 自動記住了 ${added} 條記憶（可到記憶庫分頁查看）`);
+            setTimeout(() => setMemoryNotice(null), 6000);
+          }
+        }
+      } catch { /* 記憶抽取失敗不影響摘要 */ }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '摘要失敗');
+    } finally {
+      setSummarizing(false);
+    }
+  };
+
+  const handleClearSummary = () => {
+    if (activeSession && confirm('確定要清除這個對話的摘要嗎？AI 將不再記得舊對話的脈絡。')) {
+      clearSessionSummary(activeSession.id);
+      setShowSummary(false);
+    }
+  };
+
+  const scrollToBottom = useCallback(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [activeSession?.messages.length, scrollToBottom]);
+
+  useEffect(() => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+      textareaRef.current.style.height =
+        Math.min(textareaRef.current.scrollHeight, 150) + 'px';
+    }
+  }, [input]);
+
+  const handleFileSelect = async (files: FileList | null) => {
+    if (!files) return;
+
+    for (const file of Array.from(files)) {
+      if (file.type.startsWith('image/')) {
+        // Basic vision check for known non-vision models
+        const noVision = ['llama', 'mistral', 'deepseek', 'qwen'];
+        if (noVision.some((k) => settings.selectedModel.toLowerCase().includes(k))) {
+          setError('此模型可能不支援圖片辨識。建議改用 Claude 或 GPT-4o 等支援視覺的模型。');
+        }
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          setAttachments((prev) => [
+            ...prev,
+            {
+              file,
+              type: 'image',
+              preview: e.target?.result as string,
+            },
+          ]);
+        };
+        reader.readAsDataURL(file);
+      } else if (file.type === 'application/pdf') {
+        try {
+          const pdfjsLib = await import('pdfjs-dist');
+          pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`;
+          const arrayBuffer = await file.arrayBuffer();
+          const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+          let text = '';
+          for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            const content = await page.getTextContent();
+            text += content.items
+              .map((item) => ('str' in item ? item.str : ''))
+              .join(' ') + '\n';
+          }
+          setAttachments((prev) => [
+            ...prev,
+            { file, type: 'document', extractedText: text },
+          ]);
+        } catch {
+          setError('PDF 讀取失敗');
+        }
+      } else if (file.type === 'text/plain' || file.name.endsWith('.txt')) {
+        const text = await file.text();
+        setAttachments((prev) => [
+          ...prev,
+          { file, type: 'document', extractedText: text },
+        ]);
+      }
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    handleFileSelect(e.dataTransfer.files);
+  };
+
+  const handleSend = async () => {
+    const trimmed = input.trim();
+    if (!trimmed && attachments.length === 0) return;
+    if (loading) return;
+
+    let sessionId = activeChatId;
+    if (!sessionId) {
+      sessionId = createSession();
+    }
+
+    // Build user message content
+    let userContent: string | MessageContent[];
+    const imageAttachments = attachments.filter((a) => a.type === 'image');
+    const docAttachments = attachments.filter((a) => a.type === 'document');
+
+    let textContent = trimmed;
+    if (docAttachments.length > 0) {
+      const docTexts = docAttachments
+        .map((a) => a.extractedText)
+        .join('\n\n');
+      textContent = `${trimmed}\n\n---以下是附加文件內容---\n${docTexts}`;
+    }
+
+    if (imageAttachments.length > 0) {
+      userContent = [
+        ...imageAttachments.map((a) => ({
+          type: 'image_url' as const,
+          image_url: { url: a.preview! },
+        })),
+        { type: 'text' as const, text: textContent },
+      ];
+    } else {
+      userContent = textContent;
+    }
+
+    const userMsg: Message = {
+      id: generateId(),
+      role: 'user',
+      content: userContent,
+      timestamp: Date.now(),
+    };
+
+    addMessage(sessionId, userMsg);
+    setInput('');
+    setAttachments([]);
+    setError(null);
+    setLoading(true);
+
+    try {
+      const currentSession = useChatStore.getState().sessions.find((s) => s.id === sessionId);
+      const allMessages = currentSession ? [...currentSession.messages] : [userMsg];
+      const latestSettings = useSettingsStore.getState().settings;
+
+      const currentCharacter = currentSession?.characterId
+        ? useCharacterStore.getState().characters.find((c) => c.id === currentSession.characterId)
+        : undefined;
+      const personaState = usePersonaStore.getState();
+      const currentPersona = currentCharacter && personaState.activePersonaId
+        ? personaState.personas.find((p) => p.id === personaState.activePersonaId)
+        : undefined;
+      const triggeredEntries = getTriggeredEntries(
+        useWorldBookStore.getState().entries,
+        allMessages,
+        currentSession?.characterId,
+      );
+      const triggeredMemories = getTriggeredMemories(
+        useMemoryStore.getState().entries,
+        allMessages,
+        currentSession?.characterId,
+      );
+      const reply = await sendMessage(allMessages, latestSettings, currentSession, currentCharacter, currentPersona, triggeredEntries, triggeredMemories);
+      const assistantMsg: Message = {
+        id: generateId(),
+        role: 'assistant',
+        content: reply,
+        timestamp: Date.now(),
+        model: settings.selectedModel,
+      };
+      addMessage(sessionId, assistantMsg);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '發生未知錯誤');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    // 觸控裝置：Enter 一律換行（用送出鈕送出）
+    if (isTouch) return;
+    // 桌機：Enter 送出、Shift+Enter 換行
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
+  };
+
+  if (!activeSession) {
+    return (
+      <div className="flex-1 flex items-center justify-center text-zinc-500">
+        <div className="text-center">
+          <div className="text-4xl mb-4">💬</div>
+          <p className="text-lg">選擇一個對話或建立新對話</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex-1 flex flex-col min-h-0"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleDrop}
+    >
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-zinc-800 flex items-center gap-2">
+        {activeCharacter && (
+          <div className="w-8 h-8 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center overflow-hidden shrink-0">
+            {activeCharacter.avatar?.startsWith('data:') ? (
+              <img src={activeCharacter.avatar} alt="" className="w-full h-full object-cover" />
+            ) : (
+              <span className="text-lg">{activeCharacter.avatar || '🎭'}</span>
+            )}
+          </div>
+        )}
+        {isEditingTitle ? (
+          <input
+            type="text"
+            value={titleDraft}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={saveTitle}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') saveTitle();
+              if (e.key === 'Escape') setIsEditingTitle(false);
+            }}
+            autoFocus
+            className="flex-1 bg-zinc-800 border border-violet-500 rounded-lg px-3 py-1 text-zinc-100 focus:outline-none"
+          />
+        ) : (
+          <button
+            onClick={startEditingTitle}
+            className="flex items-center gap-1.5 flex-1 min-w-0 mr-4 cursor-pointer hover:text-violet-300 text-zinc-100 transition-colors group/title"
+            title="點擊修改聊天室名稱"
+          >
+            <span className="font-medium truncate">{activeSession.title}</span>
+            <span className="text-xs text-zinc-500 shrink-0 group-hover/title:text-violet-300 border border-zinc-700 rounded px-1 leading-none py-0.5">✎</span>
+          </button>
+        )}
+        <button
+          onClick={openScenarioEditor}
+          className={`text-xs px-2 py-1 rounded transition-colors whitespace-nowrap ${
+            activeSession.scenarioPrompt
+              ? 'text-amber-300 hover:text-amber-100 hover:bg-amber-900/30'
+              : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800'
+          }`}
+          title={activeSession.scenarioPrompt ? '已設定劇本，點擊編輯' : '設定這一窗的劇本走向（懸疑/愛情/復仇…）'}
+        >
+          🎬 劇本
+        </button>
+        <button
+          onClick={handleSummarize}
+          disabled={activeSession.messages.length === 0 || summarizing}
+          className={`text-xs px-2 py-1 rounded transition-colors whitespace-nowrap ${
+            activeSession.summary
+              ? 'text-violet-300 hover:text-violet-100 hover:bg-violet-900/30'
+              : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800'
+          } disabled:text-zinc-700 disabled:hover:bg-transparent`}
+          title={activeSession.summary ? '已有摘要，點擊更新' : '把對話濃縮成摘要，AI 會記得脈絡'}
+        >
+          {summarizing ? '🧠 摘要中...' : activeSession.summary ? '🧠 已記憶' : '🧠 摘要'}
+        </button>
+        <button
+          onClick={handleExport}
+          disabled={activeSession.messages.length === 0}
+          className="text-xs px-2 py-1 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:text-zinc-700 disabled:hover:bg-transparent rounded transition-colors whitespace-nowrap"
+          title="匯出整個對話成 Markdown 檔"
+        >
+          📥 匯出
+        </button>
+        {activePersona && (
+          <span
+            className="text-xs bg-violet-900/30 border border-violet-800 text-violet-300 px-2 py-1 rounded-full whitespace-nowrap"
+            title={`你的分身：${activePersona.name}`}
+          >
+            👤 {activePersona.name}
+          </span>
+        )}
+        <span className="text-xs bg-zinc-800 text-zinc-400 px-2 py-1 rounded-full whitespace-nowrap">
+          {settings.selectedModel.split('/').pop()}
+        </span>
+      </div>
+
+      {/* Summary banner */}
+      {activeSession.summary && (
+        <div className="px-4 py-2 bg-violet-900/20 border-b border-violet-900/40 text-xs">
+          <div className="flex items-start gap-2">
+            <span className="text-violet-400 shrink-0">🧠</span>
+            <div className="flex-1 min-w-0">
+              <button
+                onClick={() => setShowSummary(!showSummary)}
+                className="text-violet-300 hover:text-violet-100 transition-colors"
+              >
+                {showSummary ? '▼ 隱藏記憶' : '▶ AI 已記得這段對話的脈絡（點擊查看）'}
+              </button>
+              {showSummary && (
+                <div className="mt-2 text-zinc-300 whitespace-pre-wrap">
+                  {activeSession.summary}
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      onClick={handleClearSummary}
+                      className="text-xs text-red-400 hover:text-red-300"
+                    >
+                      🗑 清除記憶
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto p-4">
+        {activeSession.messages.map((msg) => (
+          <MessageBubble key={msg.id} message={msg} />
+        ))}
+        {loading && (
+          <div className="flex justify-start mb-4">
+            <div className="bg-zinc-800 border border-zinc-700 rounded-2xl px-4 py-3">
+              <div className="flex gap-1">
+                <span className="w-2 h-2 bg-zinc-500 rounded-full animate-bounce [animation-delay:-0.3s]" />
+                <span className="w-2 h-2 bg-zinc-500 rounded-full animate-bounce [animation-delay:-0.15s]" />
+                <span className="w-2 h-2 bg-zinc-500 rounded-full animate-bounce" />
+              </div>
+            </div>
+          </div>
+        )}
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Error */}
+      {error && (
+        <div className="mx-4 mb-2 px-3 py-2 bg-red-900/50 border border-red-700 rounded-lg text-red-300 text-sm">
+          {error}
+          <button
+            onClick={() => setError(null)}
+            className="ml-2 text-red-400 hover:text-red-200"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Memory notice */}
+      {memoryNotice && (
+        <div className="mx-4 mb-2 px-3 py-2 bg-violet-900/30 border border-violet-700 rounded-lg text-violet-300 text-sm">
+          {memoryNotice}
+        </div>
+      )}
+
+      {/* Attachments preview */}
+      {attachments.length > 0 && (
+        <div className="mx-4 mb-2 flex gap-2 flex-wrap">
+          {attachments.map((a, i) => (
+            <div
+              key={i}
+              className="relative bg-zinc-800 border border-zinc-700 rounded-lg p-2 flex items-center gap-2"
+            >
+              {a.type === 'image' ? (
+                <img
+                  src={a.preview}
+                  alt="preview"
+                  className="w-12 h-12 object-cover rounded"
+                />
+              ) : (
+                <span className="text-2xl">📄</span>
+              )}
+              <span className="text-xs text-zinc-400 max-w-[100px] truncate">
+                {a.file.name}
+              </span>
+              <button
+                onClick={() =>
+                  setAttachments((prev) => prev.filter((_, j) => j !== i))
+                }
+                className="absolute -top-1 -right-1 w-5 h-5 bg-zinc-600 hover:bg-zinc-500 rounded-full text-xs flex items-center justify-center text-zinc-300"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Input */}
+      <div className="p-4 border-t border-zinc-800">
+        <div className="flex items-end gap-2">
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className="p-2 text-zinc-400 hover:text-zinc-200 transition-colors"
+            title="附加檔案"
+          >
+            📎
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            className="hidden"
+            accept="image/*,.pdf,.txt"
+            multiple
+            onChange={(e) => handleFileSelect(e.target.files)}
+          />
+          <textarea
+            ref={textareaRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={isTouch ? '輸入訊息...（Enter 換行，按 ▲ 送出）' : '輸入訊息... (Enter 送出, Shift+Enter 換行)'}
+            rows={1}
+            className="flex-1 bg-zinc-800 text-zinc-100 border border-zinc-700 rounded-xl px-4 py-3 resize-none focus:outline-none focus:border-violet-500 placeholder-zinc-500"
+          />
+          <button
+            onClick={handleSend}
+            disabled={loading || (!input.trim() && attachments.length === 0)}
+            className="p-3 bg-violet-600 hover:bg-violet-500 disabled:bg-zinc-700 disabled:text-zinc-500 text-white rounded-xl transition-colors"
+          >
+            ▲
+          </button>
+        </div>
+      </div>
+
+      {/* Scenario editor modal */}
+      {showScenarioEditor && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-5 max-w-lg w-full space-y-4">
+            <h3 className="text-lg font-semibold text-zinc-100">🎬 本窗劇本</h3>
+            <p className="text-xs text-zinc-500">
+              只對這一個聊天室生效。同一個角色可以在不同窗演不同的戲！
+              AI 每次回應都會讀到這段指示。
+            </p>
+            <textarea
+              value={scenarioDraft}
+              onChange={(e) => setScenarioDraft(e.target.value)}
+              placeholder={'例如：\n這是一齣懸疑劇。故事發生在暴風雨的山莊，昨晚有人失蹤了。請維持緊張詭譎的氣氛，逐步釋放線索，不要太快揭曉真相。'}
+              rows={7}
+              autoFocus
+              className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 resize-y focus:outline-none focus:border-violet-500 placeholder-zinc-600 text-sm"
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={saveScenario}
+                className="flex-1 px-4 py-2.5 bg-violet-600 hover:bg-violet-500 text-white rounded-lg transition-colors font-medium"
+              >
+                儲存
+              </button>
+              {activeSession.scenarioPrompt && (
+                <button
+                  onClick={() => {
+                    if (confirm('確定清除這一窗的劇本？')) {
+                      updateSessionScenario(activeSession.id, '');
+                      setShowScenarioEditor(false);
+                    }
+                  }}
+                  className="px-4 py-2.5 text-red-400 hover:text-red-300 hover:bg-red-900/20 rounded-lg transition-colors"
+                >
+                  清除
+                </button>
+              )}
+              <button
+                onClick={() => setShowScenarioEditor(false)}
+                className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-lg transition-colors text-zinc-300"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

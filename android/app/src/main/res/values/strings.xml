@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ViChat</string>
+    <string name="title_activity_main">ViChat</string>
+    <string name="package_name">com.vi.chat</string>
+    <string name="custom_url_scheme">com.vi.chat</string>
+</resources>

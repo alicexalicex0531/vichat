@@ -1,0 +1,39 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm create:*)",
+      "Bash(npx --yes create-vite . --template react-ts --overwrite)",
+      "Bash(npm install:*)",
+      "Bash(npx tsc:*)",
+      "Bash(npm run:*)",
+      "mcp__Claude_Preview__preview_start",
+      "Bash(where java:*)",
+      "Read(//c/Program Files/**)",
+      "Read(//c/Program Files/Android/**)",
+      "Bash(npx cap:*)",
+      "Bash(netstat -ano)",
+      "Bash(npm ls *)",
+      "Bash(node \"C:\\\\Users\\\\lucky\\\\AppData\\\\Local\\\\Temp\\\\check_syntax.js\")",
+      "Bash(export JAVA_HOME=\"C:/Program Files/Android/Android Studio/jbr\")",
+      "Bash(export PATH=\"$JAVA_HOME/bin:$PATH\")",
+      "Bash(./gradlew assembleDebug --console=plain)",
+      "Bash(nslookup api.pioneer.ai)",
+      "Bash(curl -sS -o /dev/null -w \"HTTP %{http_code} | Connect: %{time_connect}s | Total: %{time_total}s\\\\n\" --max-time 10 https://api.pioneer.ai/v1/models)",
+      "Bash(curl -sSv --max-time 10 https://api.pioneer.ai/v1/models)",
+      "Bash(curl -sSv --max-time 10 -X OPTIONS -H \"Origin: https://localhost\" -H \"Access-Control-Request-Method: POST\" -H \"Access-Control-Request-Headers: authorization,content-type\" https://api.pioneer.ai/v1/chat/completions)",
+      "Bash(curl -sS --max-time 10 -X POST -H \"Content-Type: application/json\" -H \"Authorization: Bearer test\" -d '{\"model\":\"test\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}' https://api.pioneer.ai/v1/chat/completions)",
+      "Bash(curl -sI -m 10 https://api.pioneer.ai/v1/models)",
+      "Bash(curl -s -m 10 -o /dev/null -w \"HTTP %{http_code}\\\\nDNS resolution: %{remote_ip}\\\\n\" https://api.pioneer.ai/v1/models)",
+      "Bash(curl -s -m 10 https://api.pioneer.ai/.well-known/api-catalog)",
+      "Bash(curl -s -m 10 -X OPTIONS -H \"Origin: http://localhost:5173\" -H \"Access-Control-Request-Method: POST\" -H \"Access-Control-Request-Headers: Authorization,Content-Type\" -I https://api.pioneer.ai/v1/chat/completions)",
+      "Bash(curl -s -m 15 https://api.pioneer.ai/openapi.json)",
+      "Bash(python3 -c \"import json,sys; data=json.load\\(sys.stdin\\); print\\('Title:', data.get\\('info', {}\\).get\\('title'\\)\\); print\\('Version:', data.get\\('info', {}\\).get\\('version'\\)\\); print\\('Description:', data.get\\('info', {}\\).get\\('description', ''\\)[:200]\\); print\\('Paths:'\\); [print\\('  ', p, list\\(m.keys\\(\\)\\)\\) for p, m in list\\(data.get\\('paths', {}\\).items\\(\\)\\)[:30]]\")",
+      "Bash(curl -s -m 15 https://api.pioneer.ai/openapi.json -o /tmp/pioneer-api.json)",
+      "Bash(node -e \"const d = require\\('/tmp/pioneer-api.json'\\); console.log\\('Title:', d.info?.title\\); console.log\\('Version:', d.info?.version\\); console.log\\('Description:', \\(d.info?.description||''\\).slice\\(0,300\\)\\); console.log\\('Endpoints:'\\); Object.keys\\(d.paths||{}\\).slice\\(0,30\\).forEach\\(p => console.log\\(' ', p, Object.keys\\(d.paths[p]\\).join\\(','\\)\\)\\);\")",
+      "Bash(curl -s -m 15 https://api.pioneer.ai/openapi.json -o \"C:/Users/lucky/AppData/Local/Temp/pioneer-api.json\")",
+      "Bash(node -e \"const d = require\\('C:/Users/lucky/AppData/Local/Temp/pioneer-api.json'\\); console.log\\('Title:', d.info?.title\\); console.log\\('Version:', d.info?.version\\); console.log\\('Endpoints \\(first 30\\):'\\); Object.keys\\(d.paths||{}\\).slice\\(0,30\\).forEach\\(p => console.log\\(' ', p, '-', Object.keys\\(d.paths[p]\\).join\\(','\\)\\)\\);\")",
+      "Bash(node -e \"const d = require\\('C:/Users/lucky/AppData/Local/Temp/pioneer-api.json'\\); const paths = Object.keys\\(d.paths||{}\\); const chatPaths = paths.filter\\(p => /chat|complet|message|generat|llm|inferenc|model/i.test\\(p\\)\\); console.log\\('Chat-related endpoints:'\\); chatPaths.forEach\\(p => console.log\\(' ', p, '-', Object.keys\\(d.paths[p]\\).join\\(','\\)\\)\\); console.log\\('---'\\); console.log\\('Total endpoints:', paths.length\\);\")",
+      "Bash(curl -s -m 10 -X OPTIONS -H \"Origin: http://127.0.0.1:5173\" -H \"Access-Control-Request-Method: POST\" -H \"Access-Control-Request-Headers: Authorization,Content-Type\" -D - -o /dev/null https://api.pioneer.ai/v1/chat/completions)"
+    ]
+  }
+}
