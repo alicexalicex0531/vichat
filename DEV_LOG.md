@@ -749,8 +749,51 @@ Vi 要把電腦網頁版擺上 Netlify（localhost 之後可能要讓給別的�
 - App 早在 Day 1 就用 HashRouter（為了 Capacitor）→ 靜態網站路由天生沒問題，不需 SPA redirect
 
 ### 待 Vi 操作
-- [ ] 在 GitHub 建 repo → push
-- [ ] Netlify「New site from Git」→ 選 repo（設定會自動從 netlify.toml 讀取）
+- [x] ~~在 GitHub 建 repo → push~~ → 完成
+- [x] ~~Netlify「New site from Git」→ 選 repo~~ → 完成
+
+---
+
+## 2026-07-17 — Day 7（續5）：🚀 正式上架！
+
+### 🎉 ViChat 上線了
+- **正式網址**：https://vichat31.netlify.app
+- **GitHub repo**：github.com/alicexalicex0531/vichat（Public）
+- 流程：Vi 在 GitHub 建 repo → 克勞德接 remote → Vi `git push` →
+  Netlify「Import from Git」自動讀 netlify.toml → 部署成功
+
+### 上線後驗證
+- 網頁開得起來、模型清單正常載入（OpenRouter 直連）✅
+- **雲端 CORS 代理 function 實測 200**：`/__cors_proxy__` 成功轉發 OpenRouter models
+  → 代表網頁版也能連 Nvidia/Pioneer（iPhone 朋友也能用不開放 CORS 的來源）✅
+- Vi 手動測試對話流程 OK ✅
+
+### 關於網址的 `#`（Vi 詢問）
+- 是 HashRouter 的正字標記，非 bug
+- Day 1 為了 Capacitor APK 就採 HashRouter → 剛好讓靜態網站零 SPA-redirect 設定、重整不 404
+- 保留 `#` 是 CP 值最高的選擇（APK 與網頁共用同一套路由）
+
+### 推廣方式
+- iPhone/Android 朋友：瀏覽器開網址 →「加入主畫面」= 類原生 App 體驗
+- 每人填自己的 API Key（金鑰只存各自瀏覽器 localStorage）
+- 想要原生 APK 的朋友：傳 `apk-output/ViChat.apk`
+
+---
+
+## 🏆 專案里程碑總覽（從一份 CLAUDE.md 規格書到上架）
+
+| 里程碑 | 內容 |
+|---|---|
+| Day 1 | 專案建構、對話核心、OpenRouter 串接、Capacitor APK |
+| Day 1-2 | 動態模型清單、複製/匯出/重新命名、API 除錯 |
+| Day 3 | 永久記憶 + 對話摘要（智能累積） |
+| Day 4 | 多 API 來源、CapacitorHttp 繞過手機 CORS |
+| Day 5 | Token-based context、思考模式（含隱藏思考） |
+| Day 6-7 | 角色扮演擴充四部曲：UI 骨架 / 角色卡+分身 / 世界書 / 智能記憶庫 |
+| Day 7 | 每窗劇本、手機體驗修正、桌面 CORS 代理 |
+| **Day 7** | **🚀 Netlify 正式上架** |
+
+**技術棧**：React 18 + TypeScript + Vite + Zustand + Tailwind + Capacitor + Netlify Functions
 
 ---
 
