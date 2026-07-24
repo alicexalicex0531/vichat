@@ -797,4 +797,30 @@ Vi 要把電腦網頁版擺上 Netlify（localhost 之後可能要讓給別的�
 
 ---
 
+## 2026-07-24 — Day 8：手機連本地模型（明文連線）
+
+### 需求
+Vi 在電腦裝了本地模型，想讓手機 APK 透過區網（HTTP）連過去。
+
+### 問題
+Android 預設封鎖明文（cleartext / HTTP）連線 → APK 連本地模型的 `http://` 位址會失敗。
+（Chat 端克勞德已診斷出是 `usesCleartextTraffic`）
+
+### 修法
+- `android/app/src/main/AndroidManifest.xml` 的 `<application>` 加
+  `android:usesCleartextTraffic="true"` → 允許 App 對任意 host 發 HTTP 請求
+- 重新打包 APK（7.4MB）✅
+- 註：`capacitor.config.ts` 的 `server.cleartext` 只管 Capacitor 自身 server，
+  對 CapacitorHttp 發往區網的請求無效，必須靠 manifest 的 usesCleartextTraffic
+
+### 使用提醒（給 Vi）
+- Base URL 要用「電腦的區網 IP」，不能用 localhost/127.0.0.1
+  （手機的 localhost 是手機自己）→ 例：`http://192.168.x.x:<port>/v1`
+- 本地模型伺服器要**允許區網連線**（綁 0.0.0.0，非只綁 127.0.0.1）
+  - Ollama：設環境變數 `OLLAMA_HOST=0.0.0.0`（預設只綁 localhost）
+  - LM Studio：開 "Serve on Local Network"
+- 手機與電腦要連**同一個 Wi-Fi**
+
+---
+
 *日誌格式：每次開工前先讀此檔，了解上次進度與待辦事項。*
