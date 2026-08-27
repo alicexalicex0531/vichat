@@ -39,10 +39,11 @@ export default function ChatWindow() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { sessions, activeChatId, addMessage, createSession, updateSessionTitle, updateSessionScenario, updateSessionSummary, clearSessionSummary } = useChatStore();
+  const { sessions, activeChatId, addMessage, createSession, updateSessionTitle, updateSessionScenario, updateSessionSummary, clearSessionSummary, updateMessageContent, deleteMessage, addMessageVariant, switchMessageVariant } = useChatStore();
   const { settings } = useSettingsStore();
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
+  const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [summarizing, setSummarizing] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
@@ -271,36 +272,93 @@ export default function ChatWindow() {
     try {
       const currentSession = useChatStore.getState().sessions.find((s) => s.id === sessionId);
       const allMessages = currentSession ? [...currentSession.messages] : [userMsg];
-      const latestSettings = useSettingsStore.getState().settings;
-
-      const currentCharacter = currentSession?.characterId
-        ? useCharacterStore.getState().characters.find((c) => c.id === currentSession.characterId)
-        : undefined;
-      const personaState = usePersonaStore.getState();
-      const currentPersona = currentCharacter && personaState.activePersonaId
-        ? personaState.personas.find((p) => p.id === personaState.activePersonaId)
-        : undefined;
-      const triggeredEntries = getTriggeredEntries(
-        useWorldBookStore.getState().entries,
-        allMessages,
-        currentSession?.characterId,
-      );
-      const triggeredMemories = getTriggeredMemories(
-        useMemoryStore.getState().entries,
-        allMessages,
-        currentSession?.characterId,
-      );
-      const reply = await sendMessage(allMessages, latestSettings, currentSession, currentCharacter, currentPersona, triggeredEntries, triggeredMemories);
+      const { reply, model } = await requestReply(allMessages, currentSession);
       const assistantMsg: Message = {
         id: generateId(),
         role: 'assistant',
         content: reply,
         timestamp: Date.now(),
-        model: settings.selectedModel,
+        model,
       };
       addMessage(sessionId, assistantMsg);
     } catch (err) {
       setError(err instanceof Error ? err.message : '發生未知錯誤');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 共用的「呼叫 AI 取得回覆」邏輯（送出、重跑、補回覆都走這裡）
+  const requestReply = async (
+    history: Message[],
+    session: typeof activeSession,
+  ): Promise<{ reply: string; model: string }> => {
+    const latestSettings = useSettingsStore.getState().settings;
+    const currentCharacter = session?.characterId
+      ? useCharacterStore.getState().characters.find((c) => c.id === session.characterId)
+      : undefined;
+    const personaState = usePersonaStore.getState();
+    const currentPersona = currentCharacter && personaState.activePersonaId
+      ? personaState.personas.find((p) => p.id === personaState.activePersonaId)
+      : undefined;
+    const triggeredEntries = getTriggeredEntries(
+      useWorldBookStore.getState().entries,
+      history,
+      session?.characterId,
+    );
+    const triggeredMemories = getTriggeredMemories(
+      useMemoryStore.getState().entries,
+      history,
+      session?.characterId,
+    );
+    const reply = await sendMessage(
+      history,
+      latestSettings,
+      session,
+      currentCharacter,
+      currentPersona,
+      triggeredEntries,
+      triggeredMemories,
+    );
+    return { reply, model: latestSettings.selectedModel };
+  };
+
+  // 重跑：對「最後一則 AI 回覆」產生新版本（保留舊版可切換）
+  const handleRegenerate = async (messageId: string) => {
+    if (!activeSession || loading || regeneratingId) return;
+    const idx = activeSession.messages.findIndex((m) => m.id === messageId);
+    if (idx === -1) return;
+    setRegeneratingId(messageId);
+    setError(null);
+    try {
+      const history = activeSession.messages.slice(0, idx);
+      const { reply, model } = await requestReply(history, activeSession);
+      addMessageVariant(activeSession.id, messageId, reply, model);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '重新生成失敗');
+    } finally {
+      setRegeneratingId(null);
+    }
+  };
+
+  // 補回覆：最後一則是使用者訊息（例如上次 API 失敗），讓 AI 直接接著回，不用重貼
+  const handleRetryReply = async () => {
+    if (!activeSession || loading || regeneratingId) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const history = [...activeSession.messages];
+      const { reply, model } = await requestReply(history, activeSession);
+      const assistantMsg: Message = {
+        id: generateId(),
+        role: 'assistant',
+        content: reply,
+        timestamp: Date.now(),
+        model,
+      };
+      addMessage(activeSession.id, assistantMsg);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '生成回覆失敗');
     } finally {
       setLoading(false);
     }
@@ -443,9 +501,39 @@ export default function ChatWindow() {
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4">
-        {activeSession.messages.map((msg) => (
-          <MessageBubble key={msg.id} message={msg} />
-        ))}
+        {activeSession.messages.map((msg, i) => {
+          const isLast = i === activeSession.messages.length - 1;
+          const busy = loading || regeneratingId !== null;
+          // 🔄 只出現在最後一則：AI 回覆 = 重跑新版本；使用者訊息 = 讓 AI 補回覆
+          const canRegenerate = isLast && !busy && msg.role !== 'system';
+          return (
+            <MessageBubble
+              key={msg.id}
+              message={msg}
+              onEdit={
+                msg.role === 'system'
+                  ? undefined
+                  : (newText) => updateMessageContent(activeSession.id, msg.id, newText)
+              }
+              onDelete={() => {
+                if (confirm('確定刪除這則訊息？')) {
+                  deleteMessage(activeSession.id, msg.id);
+                }
+              }}
+              onRegenerate={
+                canRegenerate
+                  ? msg.role === 'assistant'
+                    ? () => handleRegenerate(msg.id)
+                    : handleRetryReply
+                  : undefined
+              }
+              onSwitchVariant={(index) =>
+                switchMessageVariant(activeSession.id, msg.id, index)
+              }
+              regenerating={regeneratingId === msg.id}
+            />
+          );
+        })}
         {loading && (
           <div className="flex justify-start mb-4">
             <div className="bg-zinc-800 border border-zinc-700 rounded-2xl px-4 py-3">

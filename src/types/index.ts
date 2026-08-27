@@ -1,9 +1,16 @@
+export interface MessageVariant {
+  content: string;
+  model?: string;
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string | MessageContent[];
   timestamp: number;
   model?: string;
+  variants?: MessageVariant[]; // 重跑產生的所有版本（含目前顯示的）
+  variantIndex?: number;       // 目前顯示第幾版
 }
 
 export interface MessageContent {

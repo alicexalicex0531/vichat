@@ -823,4 +823,54 @@ Android 預設封鎖明文（cleartext / HTTP）連線 → APK 連本地模型�
 
 ---
 
+## 2026-08-27 — Day 9：訊息動作列（編輯 / 刪除 / 重跑）
+
+### 需求（Vi）
+1. ✏️ 編輯 — user 和 AI 泡泡都要（修錯字/錯主詞，不浪費 token 重跑）
+2. 🗑 刪除 — 都要（清掉網路不穩造成的重複訊息）
+3. 🔄 重跑 — AI 回覆可重新生成，◀ ▶ 箭頭切換版本（像 ST 的 swipe，不分支）
+- 範圍：先改本地 App；**網頁版之後再部署**（只 commit 不 push）
+
+### 實作
+
+1. **型別**：`Message` 新增 `variants?: MessageVariant[]`（`{content, model}`）與 `variantIndex?`
+   - `content`/`model` 永遠鏡射目前顯示的版本（舊資料相容，欄位皆 optional）
+
+2. **chatStore 四個新方法**
+   - `updateMessageContent` — 編輯；陣列內容（含圖）只改第一個 text part；有版本時同步該版本
+   - `deleteMessage` — 移除單則訊息
+   - `addMessageVariant` — 首次重跑先把原內容收進版本清單，再 push 新版並切過去
+   - `switchMessageVariant` — 切版本（content/model/variantIndex 一起換）
+
+3. **MessageBubble 改版**
+   - 動作列取代單一複製鈕：`◀ n/m ▶ | 🔄 重跑 | 📋 複製 | ✏️ 編輯 | 🗑 刪除`
+   - 手機常駐 70%、桌機 hover 顯示（沿用既有 pattern）
+   - 編輯模式：泡泡內變 textarea（自動列數、儲存/取消），編輯中泡泡撐滿寬
+   - 重新生成中：泡泡半透明 + 「⏳ 重新生成中...」
+   - system 訊息只給刪除/複製（不給編輯）
+
+4. **ChatWindow**
+   - 抽出 `requestReply(history, session)` 共用 helper（送出/重跑/補回覆三處共用，
+     含 character/persona/世界書/記憶的完整注入）
+   - `handleRegenerate` — 取目標訊息**之前**的歷史重新請求 → `addMessageVariant`
+   - `handleRetryReply` — **加碼**：最後一則是 user 訊息（API 曾失敗）時，🔄 直接讓 AI
+     補回覆，不用重貼 → 徹底解決「網路不穩重貼兩條」的痛點
+   - 🔄 只出現在**最後一則**訊息（AI=重跑版本 / user=補回覆）；◀ ▶ 任何有多版本的
+     AI 訊息都可切（可回去看舊版）
+
+### 驗證
+- TypeScript ✅
+- 動作列渲染：◀ 2/2 ▶、重跑僅 1 顆（最後一則）、編輯/刪除/複製齊 ✅
+- ◀ 切版本：內容換成版本一、variantIndex 持久化 ✅
+- 編輯 user 訊息：新文字寫入 localStorage ✅
+- 刪除：訊息數 2→1 ✅
+- 刪掉 AI 回覆後，user 訊息自動出現 🔄 補回覆（tooltip 正確）✅
+- APK 7.4MB 建置成功 ✅
+
+### 部署狀態
+- ✅ 本地 commit
+- ⏸ **未 push** — Vi 指示網頁版之後再更新（push 即自動觸發 Netlify 部署）
+
+---
+
 *日誌格式：每次開工前先讀此檔，了解上次進度與待辦事項。*
