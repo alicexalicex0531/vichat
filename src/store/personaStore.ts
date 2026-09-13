@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { UserPersona } from '../types';
+import { safeSetItem } from '../utils/storage';
 
 const PERSONAS_KEY = 'vi-chat-personas';
 
@@ -23,11 +24,7 @@ function load(): PersistedState {
 }
 
 function save(state: PersistedState): void {
-  try {
-    localStorage.setItem(PERSONAS_KEY, JSON.stringify(state));
-  } catch {
-    console.warn('Failed to save personas to localStorage');
-  }
+  safeSetItem(PERSONAS_KEY, JSON.stringify(state));
 }
 
 function generateId(): string {

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { WorldBookEntry } from '../types';
+import { safeSetItem } from '../utils/storage';
 
 const WORLDBOOK_KEY = 'vi-chat-worldbook';
 
@@ -13,11 +14,7 @@ function loadEntries(): WorldBookEntry[] {
 }
 
 function saveEntries(entries: WorldBookEntry[]): void {
-  try {
-    localStorage.setItem(WORLDBOOK_KEY, JSON.stringify(entries));
-  } catch {
-    console.warn('Failed to save worldbook to localStorage');
-  }
+  safeSetItem(WORLDBOOK_KEY, JSON.stringify(entries));
 }
 
 function generateId(): string {

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { CharacterCard } from '../types';
+import { safeSetItem } from '../utils/storage';
 
 const CHARACTERS_KEY = 'vi-chat-characters';
 
@@ -13,11 +14,7 @@ function loadCharacters(): CharacterCard[] {
 }
 
 function saveCharacters(characters: CharacterCard[]): void {
-  try {
-    localStorage.setItem(CHARACTERS_KEY, JSON.stringify(characters));
-  } catch {
-    console.warn('Failed to save characters to localStorage');
-  }
+  safeSetItem(CHARACTERS_KEY, JSON.stringify(characters));
 }
 
 function generateId(): string {

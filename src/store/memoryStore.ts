@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { MemoryEntry } from '../types';
+import { safeSetItem } from '../utils/storage';
 
 const MEMORY_KEY = 'vi-chat-memories';
 
@@ -13,11 +14,7 @@ function loadEntries(): MemoryEntry[] {
 }
 
 function saveEntries(entries: MemoryEntry[]): void {
-  try {
-    localStorage.setItem(MEMORY_KEY, JSON.stringify(entries));
-  } catch {
-    console.warn('Failed to save memories to localStorage');
-  }
+  safeSetItem(MEMORY_KEY, JSON.stringify(entries));
 }
 
 function generateId(): string {

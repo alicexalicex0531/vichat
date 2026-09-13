@@ -5,7 +5,12 @@ import { useCharacterStore } from '../store/characterStore';
 import { usePersonaStore } from '../store/personaStore';
 import { useWorldBookStore } from '../store/worldBookStore';
 import { useMemoryStore } from '../store/memoryStore';
-import { getTriggeredEntries, getTriggeredMemories } from '../utils/worldbook';
+import {
+  getTriggeredEntriesDetailed,
+  getTriggeredMemoriesDetailed,
+  selectWithinBudget,
+} from '../utils/worldbook';
+import { estimateTokens } from '../utils/tokens';
 import { sendMessage, summarizeChat, extractMemories } from '../utils/openrouter';
 import { downloadMarkdown } from '../utils/export';
 import MessageBubble from './MessageBubble';
@@ -20,6 +25,24 @@ interface FileAttachment {
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+/** 把每輪注入的結果印到 console，除錯時開 F12 就知道發生什麼事 */
+function logInjection(
+  label: string,
+  sel: { included: Array<{ name: string; content: string }>; skipped: Array<{ name: string; content: string }>; usedTokens: number },
+  triggeredCount: number,
+) {
+  if (triggeredCount === 0) return;
+  console.debug(
+    `[ViChat] ${label}注入 ${sel.included.length}/${triggeredCount} 條，${sel.usedTokens} tokens`,
+  );
+  if (sel.skipped.length > 0) {
+    const list = sel.skipped
+      .map((e) => `${e.name}(${estimateTokens(e.content)}t)`)
+      .join('、');
+    console.debug(`[ViChat] ${label}略過：${list}`);
+  }
 }
 
 // 觸控裝置（手機/平板）沒有實體 Shift 鍵，Enter 應該換行、用送出鈕送出。
@@ -47,6 +70,7 @@ export default function ChatWindow() {
   const [summarizing, setSummarizing] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
+  const [budgetNotice, setBudgetNotice] = useState<string | null>(null);
   const [showScenarioEditor, setShowScenarioEditor] = useState(false);
   const [scenarioDraft, setScenarioDraft] = useState('');
 
@@ -301,24 +325,38 @@ export default function ChatWindow() {
     const currentPersona = currentCharacter && personaState.activePersonaId
       ? personaState.personas.find((p) => p.id === personaState.activePersonaId)
       : undefined;
-    const triggeredEntries = getTriggeredEntries(
+    // 觸發（含命中資訊）→ 依相關度排序 → 套用 token 預算
+    const worldHits = getTriggeredEntriesDetailed(
       useWorldBookStore.getState().entries,
       history,
       session?.characterId,
     );
-    const triggeredMemories = getTriggeredMemories(
+    const memoryHits = getTriggeredMemoriesDetailed(
       useMemoryStore.getState().entries,
       history,
       session?.characterId,
     );
+
+    const world = selectWithinBudget(worldHits, latestSettings.worldBookBudget);
+    const memory = selectWithinBudget(memoryHits, latestSettings.memoryBudget);
+
+    logInjection('世界書', world, worldHits.length);
+    logInjection('記憶', memory, memoryHits.length);
+
+    const totalSkipped = world.skipped.length + memory.skipped.length;
+    if (totalSkipped > 0) {
+      setBudgetNotice(`⚠️ 本輪有 ${totalSkipped} 條設定/記憶因超過注入上限被略過`);
+      setTimeout(() => setBudgetNotice(null), 6000);
+    }
+
     const reply = await sendMessage(
       history,
       latestSettings,
       session,
       currentCharacter,
       currentPersona,
-      triggeredEntries,
-      triggeredMemories,
+      world.included,
+      memory.included,
     );
     return { reply, model: latestSettings.selectedModel };
   };
@@ -565,6 +603,13 @@ export default function ChatWindow() {
       {memoryNotice && (
         <div className="mx-4 mb-2 px-3 py-2 bg-violet-900/30 border border-violet-700 rounded-lg text-violet-300 text-sm">
           {memoryNotice}
+        </div>
+      )}
+
+      {/* Budget notice */}
+      {budgetNotice && (
+        <div className="mx-4 mb-2 px-3 py-2 bg-amber-900/30 border border-amber-700 rounded-lg text-amber-300 text-sm">
+          {budgetNotice}
         </div>
       )}
 

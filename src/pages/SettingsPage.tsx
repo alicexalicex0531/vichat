@@ -260,6 +260,31 @@ export default function SettingsPage() {
         </Section>
 
         {/* Thinking Mode */}
+        {/* Injection budgets */}
+        <Section icon="📚" title="世界書 / 記憶注入上限">
+          <p className="text-sm text-zinc-500 mb-4">
+            每輪對話最多塞多少「世界書設定」和「記憶」給 AI。
+            超過上限時，<span className="text-zinc-300">相關度較低</span>的條目會被略過
+            （常駐 📌 條目永遠保留，不會被砍）。
+            <br />
+            <span className="text-zinc-600">
+              條目變多時這個設定能避免某一輪突然塞爆、費用暴衝。
+            </span>
+          </p>
+
+          <BudgetSlider
+            label="📖 世界書上限"
+            value={settings.worldBookBudget}
+            onChange={(v) => handleSave({ worldBookBudget: v })}
+          />
+          <div className="h-4" />
+          <BudgetSlider
+            label="🧠 記憶庫上限"
+            value={settings.memoryBudget}
+            onChange={(v) => handleSave({ memoryBudget: v })}
+          />
+        </Section>
+
         <Section icon="💭" title="思考模式">
           <p className="text-sm text-zinc-500 mb-3">
             控制模型的「思考」行為（例如 Gemini 2.5 / Claude extended thinking）。
@@ -356,6 +381,38 @@ export default function SettingsPage() {
             </div>
           </Section>
         )}
+      </div>
+    </div>
+  );
+}
+
+function BudgetSlider({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-1">
+        <label className="text-sm text-zinc-400">{label}</label>
+        <span className="text-sm font-mono text-zinc-300">{value} tokens</span>
+      </div>
+      <input
+        type="range"
+        min={200}
+        max={4000}
+        step={100}
+        value={value}
+        onChange={(e) => onChange(parseInt(e.target.value))}
+        className="w-full accent-violet-500"
+      />
+      <div className="flex justify-between text-[10px] text-zinc-600 mt-0.5">
+        <span>200（很省）</span>
+        <span>4000（很寬鬆）</span>
       </div>
     </div>
   );

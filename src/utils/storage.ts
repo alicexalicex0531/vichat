@@ -10,6 +10,59 @@ const DEFAULT_OPENROUTER_PROVIDER: ApiProvider = {
   apiKey: '',
 };
 
+/* ------------------------------------------------------------------ *
+ * 儲存空間防護
+ *
+ * localStorage 寫入失敗時（多半是空間滿了）絕不可以靜默失敗 —— 使用者
+ * 會以為東西存好了，其實沒有。這裡用一個模組層旗標 + 訂閱機制，讓 UI
+ * 可以顯示警告橫幅。storage.ts 不反向依賴任何 store，避免循環引用。
+ * ------------------------------------------------------------------ */
+
+let storageFull = false;
+const storageListeners = new Set<(full: boolean) => void>();
+
+function setStorageFull(next: boolean): void {
+  if (storageFull === next) return;
+  storageFull = next;
+  storageListeners.forEach((fn) => fn(next));
+}
+
+export function isStorageFull(): boolean {
+  return storageFull;
+}
+
+/** 訂閱儲存空間狀態；回傳取消訂閱函式 */
+export function onStorageFullChange(fn: (full: boolean) => void): () => void {
+  storageListeners.add(fn);
+  return () => storageListeners.delete(fn);
+}
+
+/**
+ * 所有 store 共用的寫入函式。
+ * 成功 → 清除「空間滿」旗標並回傳 true
+ * 失敗 → 若是配額問題就升起旗標，回傳 false
+ */
+export function safeSetItem(key: string, value: string): boolean {
+  try {
+    localStorage.setItem(key, value);
+    setStorageFull(false);
+    return true;
+  } catch (err) {
+    const isQuota =
+      err instanceof DOMException &&
+      (err.name === 'QuotaExceededError' ||
+        err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        err.code === 22);
+    if (isQuota) {
+      setStorageFull(true);
+      console.error(`[ViChat] 儲存空間已滿，${key} 寫入失敗`);
+    } else {
+      console.warn(`[ViChat] ${key} 寫入失敗`, err);
+    }
+    return false;
+  }
+}
+
 export function loadSessions(): ChatSession[] {
   try {
     const raw = localStorage.getItem(SESSIONS_KEY);
@@ -20,11 +73,7 @@ export function loadSessions(): ChatSession[] {
 }
 
 export function saveSessions(sessions: ChatSession[]): void {
-  try {
-    localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
-  } catch {
-    console.warn('Failed to save sessions to localStorage');
-  }
+  safeSetItem(SESSIONS_KEY, JSON.stringify(sessions));
 }
 
 export function loadSettings(): Settings {
@@ -36,6 +85,8 @@ export function loadSettings(): Settings {
     contextSize: 10,
     contextTokens: 4000,
     thinkingMode: 'auto',
+    worldBookBudget: 1200,
+    memoryBudget: 1200,
     systemPrompt: '',
     globalMemory: '',
   };
@@ -79,11 +130,7 @@ export function loadSettings(): Settings {
 }
 
 export function saveSettings(settings: Settings): void {
-  try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  } catch {
-    console.warn('Failed to save settings to localStorage');
-  }
+  safeSetItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
 export function getActiveProvider(settings: Settings): ApiProvider {

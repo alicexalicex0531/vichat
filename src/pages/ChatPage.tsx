@@ -8,6 +8,7 @@ import NavTabs, { type PanelTab } from '../components/NavTabs';
 import CharactersPanel from '../components/CharactersPanel';
 import WorldBookPanel from '../components/WorldBookPanel';
 import MemoryPanel from '../components/MemoryPanel';
+import StorageWarningBanner from '../components/StorageWarningBanner';
 import { useCharacterStore } from '../store/characterStore';
 import { fetchModels, type ModelInfo } from '../utils/openrouter';
 import { getActiveProvider } from '../utils/storage';
@@ -139,6 +140,7 @@ export default function ChatPage() {
 
       {/* Main area */}
       <div className="flex-1 flex flex-col min-w-0">
+        <StorageWarningBanner />
         {/* Top bar for mobile */}
         <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-zinc-800">
           <button

@@ -873,4 +873,77 @@ Android 預設封鎖明文（cleartext / HTTP）連線 → APK 連本地模型�
 
 ---
 
+## 2026-09-13 — Day 10：注入預算 + 儲存防護（依 SPEC_memory_budget.md）
+
+Chat 端克勞德提供 `SPEC_memory_budget.md` 規格書。評估後**採納但調整順序**，本次做 0–3 步。
+
+### 評估結論
+SPEC 指出的三個問題（P1 無注入上限、P2 短關鍵字誤命中、P3 無觸發紀錄）都真實存在，
+設計判斷（命中數排序而非時間、`continue` 不 `break`、觸發引擎維持純函式、不自動刪除）皆認同。
+
+**兩處與 SPEC 不同：**
+1. **把 §5 配額防護從第 5 提到第 1** — 它是唯一會**真的掉資料**的問題（靜默失敗），
+   其他問題最嚴重也只是變貴或 AI 抓錯重點。10 行的改動卻是最高嚴重度。
+2. **選擇邏輯與格式化分離** — SPEC 想把預算塞進 `buildWorldInfoText()` 改簽章，
+   但那會弄壞既有測試。改為新增 `selectWithinBudget()` 負責挑選，
+   `buildWorldInfoText()` 維持原簽章只管排版。職責更清楚且零回歸。
+
+**發現 SPEC 不知道的事**：既有 24 項單元測試寫在系統暫存資料夾，**已被清空**。
+SPEC 的「不得回歸」無從驗證 → 加做第 0 步。
+
+### 第 0 步：測試搬進專案（新增）
+- `tests/` 資料夾入 git：`_helper.mjs`（每檔獨立 suite，避免互相污染）、
+  `worldbook.test.mjs`(13)、`memory.test.mjs`(11)、`run.mjs`
+- `package.json` 加 `npm test`
+- 踩到的坑：runner 原本 catch `ERR_MODULE_NOT_FOUND` 當作「測試檔還沒寫」跳過，
+  結果把**真正的 import 失敗**吞掉變成 0/0 → 改為用 `existsSync` 精準判斷
+
+### 第 1 步：localStorage 配額防護（SPEC §5）
+- `storage.ts` 新增 `safeSetItem()` + 模組層旗標 + `onStorageFullChange()` 訂閱機制
+  （不反向依賴 store，避免循環引用）
+- 六個寫入點全部改用：sessions、settings、characters、memories、worldbook、personas
+- `StorageWarningBanner.tsx` — 紅色常駐橫幅，掛在 ChatPage 主區域頂部；空間恢復後自動消失
+
+### 第 2 步：抽取 prompt 加別名展開（SPEC §2.4）
+`extractMemories()` prompt 追加：要 AI 產生同義詞/別稱/簡稱，並禁止單一中文字與虛詞當關鍵字。
+零成本改動（只改字串），直接改善 P2。
+
+### 第 3 步：注入預算與排序（SPEC §1，核心）
+- **型別**：`Settings` 加 `worldBookBudget` / `memoryBudget`（各預設 1200）
+- **觸發引擎重構**（`worldbook.ts`）
+  - 掃描窗口改為**字串陣列**（index 0 = 最新一則），才能記錄命中位置
+  - 新增 `getTriggeredEntriesDetailed` / `getTriggeredMemoriesDetailed` 回傳 `{entry, hits}`
+  - **舊的 `getTriggeredEntries` / `getTriggeredMemories` 保留為薄包裝，簽章完全不動**
+    → 既有 24 項測試零修改通過
+  - `scoreEntry()`：命中數 ×10 ＋ 最近命中位置 `(SCAN_DEPTH-index)×5` ＋ 手動 +15 ＋ 平均關鍵字長 ×2
+  - `selectWithinBudget()`：常駐先扣 → 其餘依分數排序 → 逐條塞入，**塞不下用 `continue`**
+- **ChatWindow** 負責預算（`sendMessage` 簽章完全不動，符合 SPEC §7）
+  - `logInjection()` console.debug 診斷輸出
+  - 有略過時顯示琥珀色通知 6 秒
+- **設定頁**：新增「📚 世界書 / 記憶注入上限」區塊，兩個滑桿（200–4000，步進 100）
+
+### 踩到的坑
+`worldbook.ts` 新增 `import { estimateTokens } from './tokens'` 後，Vite 能解析但
+**Node 跑測試時不行**（ESM 需要副檔名）。因 tsconfig 已開 `allowImportingTsExtensions`，
+改成 `'./tokens.ts'`，Vite 與 Node 都通。
+
+### 驗證
+- TypeScript ✅ / Vite build ✅
+- **測試 40/40**（世界書 13 + 記憶 11 + 新增預算 16，既有零回歸）✅
+- 瀏覽器實測（SPEC §6 驗收）：20 條全命中、預算 500
+  → 實際注入 **9/20 條、495 tokens**，常駐條目保留，console 診斷正確，琥珀通知出現 ✅
+- APK 7.4MB ✅
+
+### 尚未做（SPEC 剩餘部分）
+- §2.1–2.3 關鍵字最短長度 / 停用詞過濾
+  - ⚠️ **實作前要留意**：若在 `keywordsHit()` 直接過濾短關鍵字，Vi 現有條目中
+    合法的短關鍵字會**突然失效且無提示**。建議只在「新建立/AI 抽取」時套用，
+    既有條目改為在面板上標示警告，不要靜默停用
+- §3 觸發追蹤（`lastHitAt` / `hitCount` / 🕸 標記 / 排序下拉）
+
+### 部署狀態
+- ✅ 本地 commit ／ ⏸ 未 push（網頁版待 Vi 決定）
+
+---
+
 *日誌格式：每次開工前先讀此檔，了解上次進度與待辦事項。*

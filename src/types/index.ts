@@ -104,6 +104,11 @@ export interface Settings {
   // Thinking mode — 對應 OpenRouter `reasoning` 參數
   thinkingMode: ThinkingMode;   // 'auto' 由模型決定 / 'on' 強制開啟 / 'off' 強制關閉
 
+  // 每輪注入的 token 上限。兩者分開：世界書是「設定」、記憶是「事實」，
+  // 不該互相排擠。超過上限的低優先條目會被略過（不切半條）。
+  worldBookBudget: number;      // 世界書注入上限，預設 1200
+  memoryBudget: number;         // 記憶庫注入上限，預設 1200
+
   systemPrompt: string;
   globalMemory: string; // 永久記憶 / 角色卡：每次對話都會帶給 AI
 }
