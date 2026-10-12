@@ -4,6 +4,7 @@ import { httpFetch } from './httpFetch';
 import { sliceMessagesByTokens } from './tokens';
 import { buildWorldInfoText } from './worldbook';
 import { parseMemoriesJson, type ExtractedMemory as ExtractedMemoryType } from './memoryParse';
+import { contentImages, contentToText, extractReplyText } from './messageContent.ts';
 
 // Fallback list — used when API fetch fails
 export const FALLBACK_MODEL_LIST = [
@@ -214,6 +215,8 @@ function buildApiMessages(
   }
 
   for (const m of history) {
+    // 完全空白的訊息不送出：多數供應商會直接拒絕空內容，讓整個對話都送不出去
+    if (!contentToText(m.content).trim() && contentImages(m.content).length === 0) continue;
     apiMessages.push({ role: m.role, content: m.content as string });
   }
 
@@ -296,8 +299,9 @@ export async function sendMessage(
     throw new Error(errMsg);
   }
 
-  const data = await response.json() as { choices: Array<{ message: { content: string } }> };
-  return data.choices[0].message.content;
+  // 回應可能是 HTTP 200 卻帶 error，或 content 為 null —— 一律在這裡擋下並丟出
+  // 看得懂的錯誤，絕不把空殼回覆交給呼叫端存進對話
+  return extractReplyText(await response.json());
 }
 
 /**
@@ -393,8 +397,7 @@ ${conversationText}
     throw new Error(errMsg);
   }
 
-  const data = await response.json() as { choices: Array<{ message: { content: string } }> };
-  const summary = data.choices[0].message.content.trim();
+  const summary = extractReplyText(await response.json()).trim();
   const upToMessageId = session.messages[session.messages.length - 1].id;
 
   return { summary, upToMessageId };
@@ -470,8 +473,7 @@ ${conversationText}
   if (!response.ok) return []; // 抽取失敗不阻擋主流程
 
   try {
-    const data = await response.json() as { choices: Array<{ message: { content: string } }> };
-    return parseMemoriesJson(data.choices[0].message.content);
+    return parseMemoriesJson(extractReplyText(await response.json()));
   } catch {
     return [];
   }

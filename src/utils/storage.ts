@@ -1,4 +1,5 @@
 import type { ApiProvider, ChatSession, Settings } from '../types';
+import { sanitizeSessions } from './messageContent.ts';
 
 const SESSIONS_KEY = 'vi-chat-sessions';
 const SETTINGS_KEY = 'vi-chat-settings';
@@ -66,7 +67,14 @@ export function safeSetItem(key: string, value: string): boolean {
 export function loadSessions(): ChatSession[] {
   try {
     const raw = localStorage.getItem(SESSIONS_KEY);
-    return raw ? JSON.parse(raw) : [];
+    if (!raw) return [];
+    // 修掉已經存進去的壞訊息（例如 API 回了 content: null 的空殼回覆），
+    // 否則渲染時會丟例外、整個對話頁變空白。正常訊息完全不會被動到。
+    const { sessions, repaired } = sanitizeSessions(JSON.parse(raw));
+    if (repaired > 0) {
+      console.info(`[ViChat] 載入時修復了 ${repaired} 則損壞的訊息`);
+    }
+    return sessions;
   } catch {
     return [];
   }

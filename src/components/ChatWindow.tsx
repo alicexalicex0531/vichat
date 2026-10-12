@@ -14,6 +14,7 @@ import { estimateTokens } from '../utils/tokens';
 import { sendMessage, summarizeChat, extractMemories } from '../utils/openrouter';
 import { downloadMarkdown } from '../utils/export';
 import MessageBubble from './MessageBubble';
+import ErrorBoundary from './ErrorBoundary';
 import type { Message, MessageContent } from '../types';
 
 interface FileAttachment {
@@ -544,20 +545,35 @@ export default function ChatWindow() {
           const busy = loading || regeneratingId !== null;
           // 🔄 只出現在最後一則：AI 回覆 = 重跑新版本；使用者訊息 = 讓 AI 補回覆
           const canRegenerate = isLast && !busy && msg.role !== 'system';
+          const removeMessage = () => {
+            if (confirm('確定刪除這則訊息？')) {
+              deleteMessage(activeSession.id, msg.id);
+            }
+          };
           return (
-            <MessageBubble
+            // 每則訊息各自一個防護罩：萬一某一則畫不出來，只有它顯示錯誤，其他訊息照常
+            <ErrorBoundary
               key={msg.id}
+              fallback={() => (
+                <div className="mb-4 mx-auto max-w-[80%] px-4 py-3 rounded-2xl bg-red-900/30 border border-red-700 text-red-200 text-sm">
+                  <div>⚠️ 這則訊息的資料有問題，無法顯示。其他訊息不受影響。</div>
+                  <button
+                    onClick={removeMessage}
+                    className="mt-2 px-3 py-1 bg-red-800/60 hover:bg-red-700 rounded-md text-xs transition-colors"
+                  >
+                    🗑 刪除這則壞掉的訊息
+                  </button>
+                </div>
+              )}
+            >
+            <MessageBubble
               message={msg}
               onEdit={
                 msg.role === 'system'
                   ? undefined
                   : (newText) => updateMessageContent(activeSession.id, msg.id, newText)
               }
-              onDelete={() => {
-                if (confirm('確定刪除這則訊息？')) {
-                  deleteMessage(activeSession.id, msg.id);
-                }
-              }}
+              onDelete={removeMessage}
               onRegenerate={
                 canRegenerate
                   ? msg.role === 'assistant'
@@ -570,6 +586,7 @@ export default function ChatWindow() {
               }
               regenerating={regeneratingId === msg.id}
             />
+            </ErrorBoundary>
           );
         })}
         {loading && (

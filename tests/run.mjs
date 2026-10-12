@@ -6,6 +6,7 @@ const SUITES = [
   './worldbook.test.mjs',
   './memory.test.mjs',
   './budget.test.mjs',
+  './messageContent.test.mjs',
 ];
 
 let total = 0;

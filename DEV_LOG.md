@@ -952,4 +952,57 @@ SPEC 的「不得回歸」無從驗證 → 加做第 0 步。
 
 ---
 
+## 2026-10-12 — Day 11：🚨 對話頁整頁空白（空回覆當機）修復
+
+### 事件
+Vi 在手機上：金鑰額度快用完 → 送出後跳 OpenRouter credit 錯誤 → 按訊息下的 🔄 重跑 →
+**該對話整頁變空白**，舊訊息全部看不到，重開也一樣。
+
+### 根因（已在本機完整重現）
+1. 第二次請求 API 回 **HTTP 200 但 `choices[0].message.content` 是 `null`**
+   （額度不足 / 思考把長度用光時會發生）
+2. `sendMessage` 直接 `return data.choices[0].message.content`，沒驗證 → `null` 被當成回覆
+3. `handleRetryReply` 把它 `addMessage` 存進 localStorage
+4. `MessageBubble` 對非字串內容呼叫 `message.content.filter(...)` → `null.filter` 丟例外
+5. 專案**沒有任何 Error Boundary** → React 卸載整棵畫面 = 整頁空白
+6. 壞訊息已持久化 → 每次開這個對話都重當一次
+
+**資料沒有遺失**：舊訊息一直都在 localStorage，只是畫面畫不出來。
+
+### 修復（三層防護）
+1. **源頭擋下** — 新增 `src/utils/messageContent.ts`（純函式、無執行期依賴）
+   - `extractReplyText(data)`：回應帶 error（含 HTTP 200 包 error）、無 choices、
+     choice 內帶 error、內容為空 → 一律 throw 看得懂的中文錯誤，**不存進對話**
+   - `sendMessage` / `summarizeChat` / `extractMemories` 三處全改用它
+   - `buildApiMessages` 略過完全空白的訊息（多數供應商會拒絕空內容）
+2. **載入時自動修復** — `sanitizeSessions()` 接在 `loadSessions()`
+   - AI 訊息內容壞掉且無正常版本 → 丟棄（失敗呼叫留下的空殼）
+   - AI 訊息內容壞掉但 `variants` 裡有正常版本 → 切回最後一個正常版本
+   - 使用者訊息內容壞掉 → **保留**、內容改空字串（不丟使用者的東西）
+   - 正常訊息回傳同一個物件，完全不動
+3. **渲染防護罩** — 新增 `ErrorBoundary.tsx`
+   - 每則訊息各包一層：壞的那則顯示紅色警告 +「刪除這則壞掉的訊息」，其他訊息照常
+   - `App.tsx` 最外層再包一層：出錯顯示說明畫面（強調資料還在、重新載入 / 回對話列表）
+   - `MessageBubble` 改用 `contentToText` / `contentImages`，不再直接對 content 呼叫陣列方法
+   - `chatStore.updateMessageContent` 的陣列判斷改 `Array.isArray`
+
+### 驗證
+- 重現：402 → 重跑 → 200+`content:null` → root 0 個子節點、console
+  `Cannot read properties of null (reading 'filter')`，重整仍空白 ✅（修復前）
+- 修復後載入**同一份壞資料**：頁面正常、舊訊息全在、最後一則使用者訊息有 🔄 ✅
+- 再次回空白：頁面不倒、顯示「模型回了一則空白的回覆…」、未寫入壞資料 ✅
+- 之後正常回覆：寫入後 localStorage 內已無 null ✅
+- 單則防護罩：塞入 `model` 為物件的訊息 → 僅該則顯示警告，可一鍵刪除 ✅
+- 測試 **60/60**（新增「訊息防呆」20 項，含本事件的重現案例）、`tsc -b` ✅、APK 7.4MB ✅
+
+### 已知但本次未處理
+- `loadSessions` 在 JSON 整份解析失敗時回傳 `[]`，下一次存檔會覆蓋原資料。
+  機率極低但後果是全失，之後可考慮先備份原字串再覆寫。
+- 尚無「一鍵備份全部資料」功能（目前只能逐個對話匯出 Markdown）。
+
+### 部署狀態
+- ✅ 本地 commit ／ ⏸ 未 push（待 Vi `git push` 更新網頁版）
+
+---
+
 *日誌格式：每次開工前先讀此檔，了解上次進度與待辦事項。*

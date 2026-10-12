@@ -92,7 +92,7 @@ export const useChatStore = create<ChatState>((set) => ({
           if (m.id !== messageId) return m;
 
           let content: Message['content'];
-          if (typeof m.content === 'string') {
+          if (!Array.isArray(m.content)) {
             content = newText;
           } else {
             // 陣列內容（含圖片）：只更新第一個文字片段

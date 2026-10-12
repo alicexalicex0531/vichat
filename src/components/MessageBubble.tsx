@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Message } from '../types';
+import { contentImages, contentToText } from '../utils/messageContent.ts';
 
 interface Props {
   message: Message;
@@ -27,16 +28,9 @@ export default function MessageBubble({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const isUser = message.role === 'user';
-  const content = typeof message.content === 'string'
-    ? message.content
-    : message.content
-        .filter((c) => c.type === 'text')
-        .map((c) => c.text)
-        .join('');
-
-  const images = typeof message.content !== 'string'
-    ? message.content.filter((c) => c.type === 'image_url')
-    : [];
+  // 用防呆工具取內容：就算 content 是 null 之類的壞資料也不會讓畫面當掉
+  const content = contentToText(message.content);
+  const images = contentImages(message.content);
 
   const variants = message.variants;
   const variantIndex = message.variantIndex ?? (variants ? variants.length - 1 : 0);
