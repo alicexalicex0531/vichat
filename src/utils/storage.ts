@@ -95,6 +95,8 @@ export function loadSettings(): Settings {
     thinkingMode: 'auto',
     worldBookBudget: 1200,
     memoryBudget: 1200,
+    maxOutputTokens: 0,
+    googleSafety: 'default',
     systemPrompt: '',
     globalMemory: '',
   };

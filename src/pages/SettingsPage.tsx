@@ -4,6 +4,7 @@ import { useSettingsStore } from '../store/settingsStore';
 import { clearModelsCache } from '../utils/openrouter';
 import { getActiveProvider } from '../utils/storage';
 import { httpFetch } from '../utils/httpFetch';
+import { detectSafetyRoute, maxTokensParamName, type SafetyRoute } from '../utils/requestParams';
 import ModelSelector from '../components/ModelSelector';
 import type { ApiProvider } from '../types';
 
@@ -321,6 +322,93 @@ export default function SettingsPage() {
           </p>
         </Section>
 
+        {/* Max output tokens */}
+        <Section icon="✂️" title="每次回覆的長度上限（Max Tokens）">
+          <p className="text-sm text-zinc-500 mb-3">
+            AI 每一則回覆最多能寫多少 token。
+            <span className="text-zinc-300">「不限制」</span>就是不送這個參數，交給模型自己決定（原本的行為）。
+            <br />
+            <span className="text-zinc-600">
+              有些新模型一定要帶這個參數才肯回覆，遇到那種錯誤時再設一個數字就好。
+              中文 1 字 ≈ 1.5 token，所以 2000 token 大約 1300 字。
+            </span>
+          </p>
+          <div className="flex items-center gap-4">
+            <input
+              type="number"
+              min={0}
+              max={200000}
+              step={256}
+              value={settings.maxOutputTokens || ''}
+              placeholder="不限制"
+              onChange={(e) => {
+                const v = parseInt(e.target.value);
+                handleSave({ maxOutputTokens: isNaN(v) || v < 0 ? 0 : v });
+              }}
+              className="flex-1 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 focus:outline-none focus:border-violet-500 font-mono placeholder-zinc-600"
+            />
+            <span className="text-sm text-zinc-500 whitespace-nowrap">tokens</span>
+          </div>
+          <div className="flex gap-2 mt-2 flex-wrap">
+            {[0, 1024, 2048, 4096, 8192, 16384].map((preset) => (
+              <button
+                key={preset}
+                onClick={() => handleSave({ maxOutputTokens: preset })}
+                className={`text-xs px-2 py-1 rounded transition-colors ${
+                  (settings.maxOutputTokens || 0) === preset
+                    ? 'bg-violet-600/30 text-violet-200 border border-violet-500'
+                    : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 border border-zinc-700'
+                }`}
+              >
+                {preset === 0 ? '不限制' : `${preset / 1024}K`}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-zinc-600 mt-2">
+            💡 會自動用目前來源認得的名字送出：
+            {maxTokensParamName(activeProvider) === 'max_completion_tokens' ? (
+              <> OpenAI 官方 → <code className="text-zinc-400">max_completion_tokens</code></>
+            ) : (
+              <> 「{activeProvider.name}」→ <code className="text-zinc-400">max_tokens</code></>
+            )}
+            。思考型模型的「思考」也會吃這個額度，設太小可能被截斷。
+          </p>
+        </Section>
+
+        {/* Google safety filter */}
+        <Section icon="🛡️" title="Google Gemini 安全過濾">
+          <p className="text-sm text-zinc-500 mb-3">
+            寫小說劇情（打鬥、勒脖子之類）時，Gemini 常被 Google 的安全過濾擋下來。
+            這裡可以把「騷擾 / 仇恨 / 色情 / 危險內容」四類的門檻一起調鬆。
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            {([
+              { value: 'default', label: '🎲 預設', desc: '不送設定，用 Google 自己的門檻' },
+              { value: 'high', label: '🟡 只擋高風險', desc: 'BLOCK_ONLY_HIGH' },
+              { value: 'none', label: '🟢 不擋', desc: 'BLOCK_NONE（部分帳號不允許）' },
+              { value: 'off', label: '⚪ 完全關閉', desc: 'OFF（新版 Gemini 才支援）' },
+            ] as const).map((opt) => (
+              <button
+                key={opt.value}
+                onClick={() => handleSave({ googleSafety: opt.value })}
+                className={`px-3 py-2.5 rounded-lg text-sm transition-colors text-left ${
+                  (settings.googleSafety ?? 'default') === opt.value
+                    ? 'bg-violet-600 text-white'
+                    : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
+                }`}
+              >
+                <div className="font-medium">{opt.label}</div>
+                <div className={`text-xs mt-0.5 ${
+                  (settings.googleSafety ?? 'default') === opt.value ? 'text-violet-200' : 'text-zinc-500'
+                }`}>
+                  {opt.desc}
+                </div>
+              </button>
+            ))}
+          </div>
+          <SafetyRouteNote route={detectSafetyRoute(activeProvider, settings.selectedModel)} providerName={activeProvider.name} />
+        </Section>
+
         {/* System Prompt */}
         <Section icon="👤" title="我的自我介紹（System Prompt）">
           <p className="text-sm text-zinc-500 mb-3">
@@ -383,6 +471,53 @@ export default function SettingsPage() {
         )}
       </div>
     </div>
+  );
+}
+
+// 告訴使用者：以「目前的來源 + 模型」來說，安全設定到底會不會送出去
+function SafetyRouteNote({ route, providerName }: { route: SafetyRoute; providerName: string }) {
+  const text: Record<SafetyRoute, { tone: string; msg: ReactNode }> = {
+    vertex: {
+      tone: 'text-green-400',
+      msg: <>✅ 目前來源是 Vertex AI，會照這裡的設定送出。</>,
+    },
+    openrouter: {
+      tone: 'text-green-400',
+      msg: (
+        <>
+          ✅ 目前是 OpenRouter 上的 Gemini 模型，會一起送出設定。
+          <span className="text-zinc-500">（OpenRouter 沒有正式寫進文件，若沒效果可能是它沒轉交給 Google）</span>
+        </>
+      ),
+    },
+    'gemini-api': {
+      tone: 'text-amber-400',
+      msg: (
+        <>
+          ⚠️ Google AI Studio 的通用格式端點目前不接受安全設定（送了會整個被拒絕），
+          所以這個來源不會送出。
+        </>
+      ),
+    },
+    none: {
+      tone: 'text-zinc-500',
+      msg: (
+        <>
+          💤 目前來源「{providerName}」＋這個模型用不到這個設定（只對 Vertex AI，
+          或 OpenRouter 上 <code className="text-zinc-400">google/</code> 開頭的模型有作用）。
+        </>
+      ),
+    },
+  };
+  const t = text[route];
+  return (
+    <p className={`text-xs mt-3 ${t.tone}`}>
+      {t.msg}
+      <br />
+      <span className="text-zinc-600">
+        ※ Google 有少數「完全禁止」的類別不管怎麼調都會擋，這個設定只能放寬可調整的那四類。
+      </span>
+    </p>
   );
 }
 

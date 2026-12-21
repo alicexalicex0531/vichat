@@ -5,6 +5,7 @@ import { sliceMessagesByTokens } from './tokens';
 import { buildWorldInfoText } from './worldbook';
 import { parseMemoriesJson, type ExtractedMemory as ExtractedMemoryType } from './memoryParse';
 import { contentImages, contentToText, extractReplyText } from './messageContent.ts';
+import { buildRequestExtras } from './requestParams.ts';
 
 // Fallback list — used when API fetch fails
 export const FALLBACK_MODEL_LIST = [
@@ -281,6 +282,7 @@ export async function sendMessage(
     messages: buildApiMessages(messages, settings, session, character, persona, worldEntries, memoryEntries),
     stream: false,
     ...buildReasoningParam(settings),
+    ...buildRequestExtras(provider, settings.selectedModel, settings),
   };
 
   const url = `${provider.baseUrl.replace(/\/$/, '')}/chat/completions`;
@@ -385,6 +387,8 @@ ${conversationText}
       model: settings.selectedModel,
       messages: [{ role: 'user', content: summaryPrompt }],
       stream: false,
+      // 摘要的內容就是同一段劇情，被安全過濾擋的機率一樣，所以套用同一組設定
+      ...buildRequestExtras(provider, settings.selectedModel, settings),
     }),
   });
 
@@ -467,6 +471,7 @@ ${conversationText}
       model: settings.selectedModel,
       messages: [{ role: 'user', content: prompt }],
       stream: false,
+      ...buildRequestExtras(provider, settings.selectedModel, settings),
     }),
   });
 

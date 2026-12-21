@@ -85,6 +85,7 @@ export interface ApiProvider {
 }
 
 export type ContextMode = 'messages' | 'tokens';
+export type GoogleSafetyLevel = 'default' | 'high' | 'none' | 'off';
 export type ThinkingMode = 'auto' | 'on' | 'off' | 'hidden';
 // 'auto'   — 不送參數，由模型/平台預設行為決定
 // 'on'     — reasoning.effort='medium'，要求模型思考
@@ -108,6 +109,12 @@ export interface Settings {
   // 不該互相排擠。超過上限的低優先條目會被略過（不切半條）。
   worldBookBudget: number;      // 世界書注入上限，預設 1200
   memoryBudget: number;         // 記憶庫注入上限，預設 1200
+
+  // 每次回覆最多寫多少 token。0 = 不送這個參數（交給模型預設）
+  maxOutputTokens: number;
+
+  // Google Gemini 安全過濾門檻（只對 Vertex / OpenRouter 上的 Gemini 有作用）
+  googleSafety: GoogleSafetyLevel;
 
   systemPrompt: string;
   globalMemory: string; // 永久記憶 / 角色卡：每次對話都會帶給 AI

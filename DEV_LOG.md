@@ -1006,4 +1006,51 @@ Vi 在手機上：金鑰額度快用完 → 送出後跳 OpenRouter credit 錯�
 
 ---
 
+## 2026-12-21 — Day 12：最大輸出 token + Google Gemini 安全過濾
+
+### 起因（由 Chat 端 Claude 轉達）
+1. 寫小說劇情（如「勒脖子」）時，Gemini 常被 Google 的 safety filter 擋下回 40X
+2. 有些新模型不帶「最大輸出 token」參數就不給呼叫，ViChat 之前沒有這個設定
+
+### 關鍵前提
+ViChat 對所有來源都走 **OpenAI 相容 `/chat/completions`**，所以參數名要用
+「各家相容端點」認得的名字，不是原生 API 的名字（Gemini 原生的 `maxOutputTokens`
+由 Google 端自己從 `max_tokens` 轉換）。
+
+### 實作
+1. **新檔 `src/utils/requestParams.ts`**（純函式，可直接測）
+   - `buildRequestExtras(provider, model, settings)` → spread 進 payload
+   - 最大輸出：`api.openai.com` → `max_completion_tokens`；其他全部 → `max_tokens`；0 = 不送
+   - 安全過濾依來源分流（`detectSafetyRoute`）：
+     | 來源 | 送法 |
+     |---|---|
+     | Vertex AI（`aiplatform.googleapis.com`） | `extra_body.google.safety_settings`（官方文件支援） |
+     | OpenRouter + `google/*` 模型 | 頂層 `safety_settings`（非官方文件，社群做法；無效時會被忽略） |
+     | AI Studio（`generativelanguage.googleapis.com`） | **不送** — 該端點會回 400「Cannot find field」 |
+     | 其他來源 / 非 Gemini 模型 | 不送 |
+   - 四類一起調：HARASSMENT、HATE_SPEECH、SEXUALLY_EXPLICIT、DANGEROUS_CONTENT
+   - 門檻四選一：預設（不送）/ `BLOCK_ONLY_HIGH` / `BLOCK_NONE` / `OFF`
+2. **型別 / 預設值**：`Settings.maxOutputTokens = 0`、`Settings.googleSafety = 'default'`
+   → 舊使用者升級後行為完全不變
+3. **`openrouter.ts`**：`sendMessage`、`summarizeChat`、`extractMemories` 三處都套用
+   （摘要讀的是同一段劇情，一樣可能被擋）
+4. **設定頁**新增兩個區塊（在「💭 思考模式」下面）：
+   - ✂️ 每次回覆的長度上限：數字輸入 + 不限制/1K/2K/4K/8K/16K，顯示目前來源會用哪個參數名
+   - 🛡️ Google Gemini 安全過濾：2×2 四選一，下方即時顯示「以目前來源＋模型，會不會送出」
+
+### 驗證
+- 新增「請求參數」測試 13 項 → 全部 **73/73** ✅、`tsc -b` ✅、`npm run build` ✅
+- 本機設定頁兩個新區塊顯示正常、console 無錯誤 ✅
+
+### 已知限制（已在設定頁寫明）
+- Google 有少數「不可調整」的禁止類別，不管設什麼都會擋
+- `BLOCK_NONE` 在部分帳號 / GA 模型是受限欄位，可能被拒 → 改選 `OFF`
+- OpenRouter 是否真的把 `safety_settings` 轉交給 Google Vertex 未經官方確認，需 Vi 實測
+- 「測試連線」按鈕仍固定送 `max_tokens: 16`（本次範圍外，未動）
+
+### 部署狀態
+- ✅ 本地 commit ／ ⏸ 未 push、未打包 APK（Vi 說先不要，等她決定）
+
+---
+
 *日誌格式：每次開工前先讀此檔，了解上次進度與待辦事項。*
