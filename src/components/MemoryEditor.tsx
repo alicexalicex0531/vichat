@@ -2,6 +2,8 @@ import { useState } from 'react';
 import type { MemoryEntry } from '../types';
 import type { NewMemoryEntry } from '../store/memoryStore';
 import { useCharacterStore } from '../store/characterStore';
+import { useChatStore } from '../store/chatStore';
+import { formatDate } from '../utils/entryGroups';
 
 interface Props {
   entry?: MemoryEntry; // undefined = 新增模式
@@ -14,7 +16,14 @@ export default function MemoryEditor({ entry, onSave, onClose }: Props) {
   const [name, setName] = useState(entry?.name || '');
   const [keywordsText, setKeywordsText] = useState(entry?.keywords.join(', ') || '');
   const [content, setContent] = useState(entry?.content || '');
-  const [characterId, setCharacterId] = useState(entry?.characterId || '');
+  const { sessions } = useChatStore();
+  // 生效範圍：'' = 一般對話共用、char:<id> = 角色共用、session:<id> = 只給那一窗
+  const [scope, setScope] = useState(
+    entry?.sessionId
+      ? `session:${entry.sessionId}`
+      : entry?.characterId ? `char:${entry.characterId}` : '',
+  );
+  const isDiary = entry?.kind === 'diary';
   const [error, setError] = useState<string | null>(null);
 
   const handleSave = () => {
@@ -30,18 +39,25 @@ export default function MemoryEditor({ entry, onSave, onClose }: Props) {
       .split(/[,，、\n]/)
       .map((k) => k.trim())
       .filter(Boolean);
-    if (keywords.length === 0) {
+    // 日記允許沒有關鍵字（純紀錄，不會自動觸發）
+    if (keywords.length === 0 && !isDiary) {
       setError('請至少填一個觸發關鍵字');
       return;
     }
+    const sessionId = scope.startsWith('session:') ? scope.slice(8) : undefined;
+    const session = sessions.find((s) => s.id === sessionId);
+    const characterId = sessionId
+      ? (session ? session.characterId : entry?.characterId)
+      : scope.startsWith('char:') ? scope.slice(5) : undefined;
     onSave({
       name: name.trim(),
       keywords,
       content: content.trim(),
       enabled: entry?.enabled ?? true,
       source: entry?.source ?? 'manual',
-      sessionId: entry?.sessionId,
-      characterId: characterId || undefined,
+      kind: entry?.kind,
+      sessionId,
+      characterId,
     });
   };
 
@@ -49,7 +65,7 @@ export default function MemoryEditor({ entry, onSave, onClose }: Props) {
     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
       <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-5 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-4">
         <h3 className="text-lg font-semibold text-zinc-100">
-          {entry ? '✏️ 編輯記憶' : '🧠 新增記憶'}
+          {isDiary ? '📅 編輯日記' : entry ? '✏️ 編輯記憶' : '🧠 新增記憶'}
         </h3>
 
         <div>
@@ -64,7 +80,7 @@ export default function MemoryEditor({ entry, onSave, onClose }: Props) {
         </div>
 
         <div>
-          <label className="text-sm text-zinc-400">觸發關鍵字 *（逗號分隔）</label>
+          <label className="text-sm text-zinc-400">觸發關鍵字{isDiary ? '' : ' *'}（逗號分隔）</label>
           <input
             type="text"
             value={keywordsText}
@@ -86,21 +102,33 @@ export default function MemoryEditor({ entry, onSave, onClose }: Props) {
         </div>
 
         <div>
-          <label className="text-sm text-zinc-400">生效情境</label>
+          <label className="text-sm text-zinc-400">誰讀得到這條記憶？</label>
           <select
-            value={characterId}
-            onChange={(e) => setCharacterId(e.target.value)}
+            value={scope}
+            onChange={(e) => setScope(e.target.value)}
             className="w-full mt-1 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 focus:outline-none focus:border-violet-500 text-sm"
           >
-            <option value="">💬 一般對話</option>
-            {characters.map((c) => (
-              <option key={c.id} value={c.id}>
-                🎭 「{c.name}」的對話
-              </option>
-            ))}
+            <optgroup label="共用">
+              <option value="">🌍 所有一般對話</option>
+              {characters.map((c) => (
+                <option key={c.id} value={`char:${c.id}`}>
+                  🌍 「{c.name}」的每一窗
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="只給某一窗">
+              {sessions.map((s) => (
+                <option key={s.id} value={`session:${s.id}`}>
+                  {s.characterId ? '🎭' : '💬'} {s.title}（{formatDate(s.createdAt)}）
+                </option>
+              ))}
+              {entry?.sessionId && !sessions.some((s) => s.id === entry.sessionId) && (
+                <option value={`session:${entry.sessionId}`}>🗑 已刪除的對話（AI 讀不到）</option>
+              )}
+            </optgroup>
           </select>
           <p className="text-xs text-zinc-600 mt-1">
-            記憶採嚴格隔離：一般對話的記憶不會出現在角色扮演，反之亦然。
+            選「只給某一窗」就不會跟其他窗混在一起；一般對話和角色扮演的記憶也互不相通。
           </p>
         </div>
 

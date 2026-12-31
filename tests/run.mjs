@@ -8,6 +8,7 @@ const SUITES = [
   './budget.test.mjs',
   './messageContent.test.mjs',
   './requestParams.test.mjs',
+  './entryGroups.test.mjs',
 ];
 
 let total = 0;

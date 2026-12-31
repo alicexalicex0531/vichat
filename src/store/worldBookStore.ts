@@ -29,6 +29,7 @@ interface WorldBookState {
   updateEntry: (id: string, partial: Partial<Omit<WorldBookEntry, 'id' | 'createdAt'>>) => void;
   deleteEntry: (id: string) => void;
   toggleEntry: (id: string) => void;
+  setEnabledMany: (ids: string[], enabled: boolean) => void;
 }
 
 export const useWorldBookStore = create<WorldBookState>((set) => ({
@@ -70,6 +71,16 @@ export const useWorldBookStore = create<WorldBookState>((set) => ({
     set((state) => {
       const entries = state.entries.map((e) =>
         e.id === id ? { ...e, enabled: !e.enabled, updatedAt: Date.now() } : e,
+      );
+      saveEntries(entries);
+      return { entries };
+    }),
+
+  setEnabledMany: (ids, enabled) =>
+    set((state) => {
+      const target = new Set(ids);
+      const entries = state.entries.map((e) =>
+        target.has(e.id) && e.enabled !== enabled ? { ...e, enabled, updatedAt: Date.now() } : e,
       );
       saveEntries(entries);
       return { entries };

@@ -3,7 +3,8 @@ import { getActiveProvider } from './storage';
 import { httpFetch } from './httpFetch';
 import { sliceMessagesByTokens } from './tokens';
 import { buildWorldInfoText } from './worldbook';
-import { parseMemoriesJson, type ExtractedMemory as ExtractedMemoryType } from './memoryParse';
+import { parseExtractionJson, type Extraction } from './memoryParse';
+import { formatDate } from './entryGroups';
 import { contentImages, contentToText, extractReplyText } from './messageContent.ts';
 import { buildRequestExtras } from './requestParams.ts';
 
@@ -193,7 +194,12 @@ function buildApiMessages(
 
   if (memoryEntries && memoryEntries.length > 0) {
     systemParts.push(
-      `## 記憶（過往對話中記住的重要資訊）\n${buildWorldInfoText(memoryEntries)}`,
+      `## 記憶（過往對話中記住的重要資訊）\n${buildWorldInfoText(
+        // 日記要讓 AI 知道是哪一天的事
+        memoryEntries.map((e) =>
+          e.kind === 'diary' ? { name: `${formatDate(e.createdAt)} ${e.name}`, content: e.content } : e,
+        ),
+      )}`,
     );
   }
 
@@ -410,14 +416,15 @@ ${conversationText}
 export type { ExtractedMemory } from './memoryParse';
 
 /**
- * 從對話中自動抽取「值得長期記住的事實」。
+ * 從對話中自動抽取「這一段的日記」與「值得長期記住的事實」（一次呼叫拿兩樣，不多花錢）。
  * 範圍與 summarizeChat 相同（上次摘要之後的新訊息）。
- * 回傳最多 5 條記憶；沒東西可記或解析失敗時回傳空陣列。
+ * 記憶最多 5 條；失敗時 diary 為 null、記憶為空陣列，由呼叫端決定後備做法。
  */
 export async function extractMemories(
   session: ChatSession,
   settings: Settings,
-): Promise<ExtractedMemoryType[]> {
+): Promise<Extraction> {
+  const empty: Extraction = { diary: null, memories: [] };
   const provider = getActiveProvider(settings);
   const headers = buildHeaders(provider);
 
@@ -441,26 +448,31 @@ export async function extractMemories(
       messagesToScan = session.messages.slice(cutoffIdx + 1);
     }
   }
-  if (messagesToScan.length === 0) return [];
+  if (messagesToScan.length === 0) return empty;
 
   const conversationText = messagesToScan
     .map((m) => `${m.role === 'user' ? '使用者' : 'AI'}：${toText(m.content)}`)
     .join('\n\n');
 
-  const prompt = `從以下對話中，抽取「值得長期記住的事實」（使用者的偏好、重要事件、約定、關係、設定等）。
+  const prompt = `請為以下這段對話做兩件事：
+1. diary：寫一則簡短日記，濃縮這段對話發生了什麼
+2. memories：抽取「值得長期記住的事實」（使用者的偏好、重要事件、約定、關係、設定等）
 
 【對話】
 ${conversationText}
 
 規則：
-- 輸出 JSON 陣列，每項格式：{"name": "簡短標題", "keywords": ["觸發詞1", "觸發詞2"], "content": "記憶內容"}
+- 輸出一個 JSON 物件，格式：
+  {"diary": {"name": "15 字內標題", "keywords": ["觸發詞1", "觸發詞2"], "content": "日記內容"},
+   "memories": [{"name": "簡短標題", "keywords": ["觸發詞1", "觸發詞2"], "content": "記憶內容"}]}
+- diary 一定要有，content 控制在 100 字以內，keywords 給 3 到 8 個（這段的人物、地點、物品、主題）
 - keywords 是日後對話中會再次提到的詞（人名、物品、地點、主題）
 - keywords 請包含同義詞、別稱與常見簡稱，讓之後用不同說法提起時也能命中
   例：主體是「母親」→ ["母親","我媽","老媽","媽媽"]
       主體是「James Calloway」→ ["James Calloway","Calloway","國防承包商"]
 - 請勿使用單一中文字或常見虛詞（我、你、的、了、是、在…）當關鍵字，
   那會導致幾乎每句話都誤觸發。每個關鍵字中文至少 2 字、英文至少 3 字元
-- 最多 5 條；沒有值得記住的就輸出 []
+- memories 最多 5 條；沒有值得記住的就給 []
 - 只輸出 JSON，不要任何其他文字`;
 
   const url = `${provider.baseUrl.replace(/\/$/, '')}/chat/completions`;
@@ -475,11 +487,11 @@ ${conversationText}
     }),
   });
 
-  if (!response.ok) return []; // 抽取失敗不阻擋主流程
+  if (!response.ok) return empty; // 抽取失敗不阻擋主流程
 
   try {
-    return parseMemoriesJson(extractReplyText(await response.json()));
+    return parseExtractionJson(extractReplyText(await response.json()));
   } catch {
-    return [];
+    return empty;
   }
 }

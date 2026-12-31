@@ -5,7 +5,7 @@ const root = new URL('../src/', import.meta.url);
 const mp = await import(new URL('utils/memoryParse.ts', root).href);
 const wb = await import(new URL('utils/worldbook.ts', root).href);
 
-const { parseMemoriesJson } = mp;
+const { parseMemoriesJson, parseExtractionJson } = mp;
 const { getTriggeredMemories } = wb;
 
 const { test, run } = createSuite('記憶庫');
@@ -81,6 +81,48 @@ test('角色記憶只在該角色對話觸發', () => {
 
 test('停用的記憶不觸發', () => {
   eq(getTriggeredMemories([mem({ enabled: false })], [msg('生日')], undefined).length, 0);
+});
+
+// ---- 每窗專屬 ----
+
+test('有 sessionId 的記憶只在那一窗觸發', () => {
+  const m = [mem({ sessionId: 'win-A' })];
+  eq(getTriggeredMemories(m, [msg('生日')], undefined, 'win-A').length, 1, '同一窗應觸發');
+  eq(getTriggeredMemories(m, [msg('生日')], undefined, 'win-B').length, 0, '別的普通窗不應觸發');
+  eq(getTriggeredMemories(m, [msg('生日')], undefined).length, 0, '沒有窗資訊時不應觸發');
+});
+
+test('同一角色的兩窗，記憶互不相通', () => {
+  const m = [mem({ sessionId: 'win-A', characterId: 'char-A' })];
+  eq(getTriggeredMemories(m, [msg('生日')], 'char-A', 'win-A').length, 1);
+  eq(getTriggeredMemories(m, [msg('生日')], 'char-A', 'win-B').length, 0);
+});
+
+test('手動共用記憶（無 sessionId）每窗都讀得到', () => {
+  const m = [mem({ source: 'manual' })];
+  eq(getTriggeredMemories(m, [msg('生日')], undefined, 'win-A').length, 1);
+  eq(getTriggeredMemories(m, [msg('生日')], undefined, 'win-B').length, 1);
+});
+
+// ---- 日記 + 記憶 ----
+
+const good = { diary: { name: '吵架', keywords: ['吵架'], content: '主角吵架' }, memories: [{ name: 'A', keywords: ['aa'], content: 'b' }] };
+
+test('日記與記憶一起解析（含 fence）', () => {
+  const r = parseExtractionJson('好的\n```json\n' + JSON.stringify(good) + '\n```');
+  eq(r.diary, good.diary);
+  eq(r.memories, good.memories);
+});
+
+test('模型只回舊格式陣列時，記憶仍救得回來', () => {
+  const r = parseExtractionJson(JSON.stringify(good.memories));
+  eq(r.diary, null);
+  eq(r.memories.length, 1);
+});
+
+test('壞掉或被截斷的回應不丟錯', () => {
+  eq(parseExtractionJson('不是 JSON'), { diary: null, memories: [] });
+  eq(parseExtractionJson(JSON.stringify(good).slice(0, 40)), { diary: null, memories: [] });
 });
 
 export default run;

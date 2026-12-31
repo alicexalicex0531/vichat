@@ -11,6 +11,7 @@ import {
   selectWithinBudget,
 } from '../utils/worldbook';
 import { estimateTokens } from '../utils/tokens';
+import { diaryOf, formatDate } from '../utils/entryGroups';
 import { sendMessage, summarizeChat, extractMemories } from '../utils/openrouter';
 import { downloadMarkdown } from '../utils/export';
 import MessageBubble from './MessageBubble';
@@ -70,12 +71,15 @@ export default function ChatWindow() {
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [summarizing, setSummarizing] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
+  const [openDiaryId, setOpenDiaryId] = useState<string | null>(null);
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
   const [budgetNotice, setBudgetNotice] = useState<string | null>(null);
   const [showScenarioEditor, setShowScenarioEditor] = useState(false);
   const [scenarioDraft, setScenarioDraft] = useState('');
 
   const activeSession = sessions.find((s) => s.id === activeChatId);
+  const { entries: memoryEntries, deleteEntry: deleteMemory } = useMemoryStore();
+  const diary = activeSession ? diaryOf(memoryEntries, activeSession.id) : [];
   const { characters } = useCharacterStore();
   const activeCharacter = activeSession?.characterId
     ? characters.find((c) => c.id === activeSession.characterId)
@@ -128,36 +132,56 @@ export default function ChatWindow() {
       // 用摘要前的 session 快照，讓摘要與記憶抽取讀同一段「新訊息」範圍
       const sessionSnapshot = activeSession;
       const { summary, upToMessageId } = await summarizeChat(sessionSnapshot, latestSettings);
+      const memStore = useMemoryStore.getState();
+      const saveToWindow = {
+        enabled: true,
+        source: 'auto' as const,
+        sessionId: sessionSnapshot.id,
+        characterId: sessionSnapshot.characterId,
+      };
+
+      // 舊版只有一份會被覆蓋的摘要：第一次寫日記前，先把它收進日記留底
+      if (sessionSnapshot.summary && !sessionSnapshot.diaryStarted) {
+        memStore.addEntry({
+          ...saveToWindow,
+          kind: 'diary',
+          name: '之前的摘要',
+          keywords: [],
+          content: sessionSnapshot.summary,
+          createdAt: sessionSnapshot.summaryUpdatedAt,
+        });
+      }
       updateSessionSummary(sessionSnapshot.id, summary, upToMessageId);
       setShowSummary(true);
 
-      // 順便自動抽取記憶（失敗不影響摘要）
-      try {
-        const extracted = await extractMemories(sessionSnapshot, latestSettings);
-        if (extracted.length > 0) {
-          const memStore = useMemoryStore.getState();
-          let added = 0;
-          for (const m of extracted) {
-            const dup = memStore.entries.some(
-              (e) => e.name === m.name && (e.characterId ?? null) === (sessionSnapshot.characterId ?? null),
-            );
-            if (!dup) {
-              memStore.addEntry({
-                ...m,
-                enabled: true,
-                source: 'auto',
-                sessionId: sessionSnapshot.id,
-                characterId: sessionSnapshot.characterId,
-              });
-              added++;
-            }
-          }
-          if (added > 0) {
-            setMemoryNotice(`🧠 自動記住了 ${added} 條記憶（可到記憶庫分頁查看）`);
-            setTimeout(() => setMemoryNotice(null), 6000);
-          }
-        }
-      } catch { /* 記憶抽取失敗不影響摘要 */ }
+      // 順便寫日記 + 抽取記憶（失敗不影響摘要）
+      const extracted = await extractMemories(sessionSnapshot, latestSettings).catch(
+        () => ({ diary: null, memories: [] }),
+      );
+      // AI 沒照格式給日記時，用剛產生的摘要代替 —— 每按一次一定留下一筆
+      memStore.addEntry({
+        ...saveToWindow,
+        kind: 'diary',
+        ...(extracted.diary ?? { name: '這次的摘要', keywords: [], content: summary }),
+      });
+
+      // 同一窗內同名的記憶不重複加（不同窗各記各的）
+      const known = new Set(
+        useMemoryStore.getState().entries
+          .filter((e) => e.sessionId === sessionSnapshot.id && e.kind !== 'diary')
+          .map((e) => e.name),
+      );
+      let added = 0;
+      for (const m of extracted.memories) {
+        if (known.has(m.name)) continue;
+        known.add(m.name);
+        memStore.addEntry({ ...saveToWindow, ...m });
+        added++;
+      }
+      setMemoryNotice(
+        `📅 日記多了一筆${added > 0 ? `，也記住了 ${added} 條記憶` : ''}（只有這一窗讀得到）`,
+      );
+      setTimeout(() => setMemoryNotice(null), 6000);
     } catch (err) {
       setError(err instanceof Error ? err.message : '摘要失敗');
     } finally {
@@ -166,7 +190,7 @@ export default function ChatWindow() {
   };
 
   const handleClearSummary = () => {
-    if (activeSession && confirm('確定要清除這個對話的摘要嗎？AI 將不再記得舊對話的脈絡。')) {
+    if (activeSession && confirm('確定要清除這個對話的總摘要嗎？AI 將不再記得舊對話的脈絡。（📅 日記會留著）')) {
       clearSessionSummary(activeSession.id);
       setShowSummary(false);
     }
@@ -336,6 +360,7 @@ export default function ChatWindow() {
       useMemoryStore.getState().entries,
       history,
       session?.characterId,
+      session?.id,
     );
 
     const world = selectWithinBudget(worldHits, latestSettings.worldBookBudget);
@@ -483,7 +508,7 @@ export default function ChatWindow() {
               ? 'text-violet-300 hover:text-violet-100 hover:bg-violet-900/30'
               : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800'
           } disabled:text-zinc-700 disabled:hover:bg-transparent`}
-          title={activeSession.summary ? '已有摘要，點擊更新' : '把對話濃縮成摘要，AI 會記得脈絡'}
+          title={activeSession.summary ? '再記一次：更新總摘要，並多寫一筆日記' : '把對話濃縮成摘要，AI 會記得脈絡'}
         >
           {summarizing ? '🧠 摘要中...' : activeSession.summary ? '🧠 已記憶' : '🧠 摘要'}
         </button>
@@ -508,33 +533,69 @@ export default function ChatWindow() {
         </span>
       </div>
 
-      {/* Summary banner */}
-      {activeSession.summary && (
+      {/* Summary + diary banner */}
+      {(activeSession.summary || diary.length > 0) && (
         <div className="px-4 py-2 bg-violet-900/20 border-b border-violet-900/40 text-xs">
-          <div className="flex items-start gap-2">
-            <span className="text-violet-400 shrink-0">🧠</span>
-            <div className="flex-1 min-w-0">
-              <button
-                onClick={() => setShowSummary(!showSummary)}
-                className="text-violet-300 hover:text-violet-100 transition-colors"
-              >
-                {showSummary ? '▼ 隱藏記憶' : '▶ AI 已記得這段對話的脈絡（點擊查看）'}
-              </button>
-              {showSummary && (
-                <div className="mt-2 text-zinc-300 whitespace-pre-wrap">
-                  {activeSession.summary}
-                  <div className="mt-2 flex gap-2">
-                    <button
-                      onClick={handleClearSummary}
-                      className="text-xs text-red-400 hover:text-red-300"
-                    >
-                      🗑 清除記憶
+          <button
+            onClick={() => setShowSummary(!showSummary)}
+            aria-expanded={showSummary}
+            className="text-violet-300 hover:text-violet-100 transition-colors text-left"
+          >
+            🧠 {showSummary ? '▼ 收起記憶' : `▶ 這一窗的記憶${diary.length > 0 ? `（📅 日記 ${diary.length} 筆）` : ''}`}
+          </button>
+          {showSummary && (
+            <div className="mt-2 max-h-[45vh] overflow-y-auto space-y-3 text-zinc-300">
+              {activeSession.summary && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-violet-300 font-medium">📌 總摘要（AI 每次都會讀）</span>
+                    <button onClick={handleClearSummary} className="text-red-400 hover:text-red-300 px-1">
+                      🗑 清除
                     </button>
                   </div>
+                  <div className="whitespace-pre-wrap">{activeSession.summary}</div>
+                </div>
+              )}
+              {diary.length > 0 && (
+                <div>
+                  <div className="text-violet-300 font-medium mb-1">📅 日記（聊到相關內容時，AI 才會翻出來）</div>
+                  {diary.map((d) => (
+                    <div key={d.id} className="border-t border-violet-900/40">
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setOpenDiaryId(openDiaryId === d.id ? null : d.id)}
+                          aria-expanded={openDiaryId === d.id}
+                          className={`flex-1 min-w-0 truncate text-left py-2 hover:text-violet-200 ${d.enabled ? '' : 'opacity-50'}`}
+                        >
+                          {openDiaryId === d.id ? '▾' : '▸'} {formatDate(d.createdAt)} {d.name}
+                          {!d.enabled && '（已停用）'}
+                        </button>
+                        <button
+                          onClick={() => {
+                            if (confirm(`確定刪除 ${formatDate(d.createdAt)} 的日記「${d.name}」？`)) deleteMemory(d.id);
+                          }}
+                          className="text-zinc-500 hover:text-red-400 px-2 py-1"
+                          title="刪除這筆日記"
+                        >
+                          🗑
+                        </button>
+                      </div>
+                      {openDiaryId === d.id && (
+                        <div className="pb-2 pl-4 whitespace-pre-wrap">
+                          {d.content}
+                          <div className="text-zinc-500 mt-1">
+                            {d.keywords.length > 0
+                              ? `🔑 ${d.keywords.join('、')}`
+                              : '沒有關鍵字，AI 不會自動翻到這筆（可到記憶庫補上）'}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
-          </div>
+          )}
         </div>
       )}
 

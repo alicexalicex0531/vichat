@@ -92,21 +92,27 @@ export function getTriggeredEntriesDetailed(
 
 /**
  * 記憶條目的觸發 — 與世界書不同，採「嚴格情境隔離」：
- * - characterId undefined 的記憶（來自一般對話）只在一般對話觸發
- * - characterId = X 的記憶只在角色 X 的對話觸發
+ * - 有 sessionId 的記憶只在那一窗觸發（摘要自動產生的都屬於這種）
+ * - 沒有 sessionId 的是共用記憶，再依 characterId 分：
+ *   undefined 只在一般對話觸發；X 只在角色 X 的對話觸發
  * 避免現實記憶滲入角色扮演、或故事記憶滲入現實對話。
  */
 export function getTriggeredMemoriesDetailed(
   entries: MemoryEntry[],
   recentMessages: Message[],
   characterId?: string,
+  sessionId?: string,
 ): TriggerResult<MemoryEntry>[] {
   const window = buildScanWindow(recentMessages);
   const results: TriggerResult<MemoryEntry>[] = [];
 
   for (const e of entries) {
     if (!e.enabled) continue;
-    if ((e.characterId ?? null) !== (characterId ?? null)) continue;
+    if (e.sessionId) {
+      if (e.sessionId !== sessionId) continue;
+    } else if ((e.characterId ?? null) !== (characterId ?? null)) {
+      continue;
+    }
 
     const hits = findHits(e.keywords, window);
     if (hits.length > 0) results.push({ entry: e, hits });
@@ -130,8 +136,9 @@ export function getTriggeredMemories(
   entries: MemoryEntry[],
   recentMessages: Message[],
   characterId?: string,
+  sessionId?: string,
 ): MemoryEntry[] {
-  return getTriggeredMemoriesDetailed(entries, recentMessages, characterId).map((r) => r.entry);
+  return getTriggeredMemoriesDetailed(entries, recentMessages, characterId, sessionId).map((r) => r.entry);
 }
 
 /* ------------------------------------------------------------------ *

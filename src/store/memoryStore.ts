@@ -21,7 +21,9 @@ function generateId(): string {
   return 'mem-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
-export type NewMemoryEntry = Omit<MemoryEntry, 'id' | 'createdAt' | 'updatedAt'>;
+export type NewMemoryEntry = Omit<MemoryEntry, 'id' | 'createdAt' | 'updatedAt'> & {
+  createdAt?: number; // 省略 = 現在
+};
 
 interface MemoryState {
   entries: MemoryEntry[];
@@ -29,6 +31,7 @@ interface MemoryState {
   updateEntry: (id: string, partial: Partial<Omit<MemoryEntry, 'id' | 'createdAt'>>) => void;
   deleteEntry: (id: string) => void;
   toggleEntry: (id: string) => void;
+  setEnabledMany: (ids: string[], enabled: boolean) => void;
 }
 
 export const useMemoryStore = create<MemoryState>((set) => ({
@@ -40,7 +43,7 @@ export const useMemoryStore = create<MemoryState>((set) => ({
       const entry: MemoryEntry = {
         ...data,
         id,
-        createdAt: Date.now(),
+        createdAt: data.createdAt ?? Date.now(),
         updatedAt: Date.now(),
       };
       const entries = [entry, ...state.entries];
@@ -70,6 +73,16 @@ export const useMemoryStore = create<MemoryState>((set) => ({
     set((state) => {
       const entries = state.entries.map((e) =>
         e.id === id ? { ...e, enabled: !e.enabled, updatedAt: Date.now() } : e,
+      );
+      saveEntries(entries);
+      return { entries };
+    }),
+
+  setEnabledMany: (ids, enabled) =>
+    set((state) => {
+      const target = new Set(ids);
+      const entries = state.entries.map((e) =>
+        target.has(e.id) && e.enabled !== enabled ? { ...e, enabled, updatedAt: Date.now() } : e,
       );
       saveEntries(entries);
       return { entries };

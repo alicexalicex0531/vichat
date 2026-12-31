@@ -28,6 +28,7 @@ export interface ChatSession {
   summary?: string; // 長對話的摘要，AI 會記得對話脈絡
   summaryUpdatedAt?: number; // 摘要最後更新時間
   summaryUpToMessageId?: string; // 摘要涵蓋到哪則訊息為止
+  diaryStarted?: boolean; // 這窗是否已開始寫日記（舊版的摘要只需要搬進日記一次）
   createdAt: number;
   updatedAt: number;
 }
@@ -59,8 +60,9 @@ export interface MemoryEntry {
   content: string;       // 記憶內容
   enabled: boolean;
   source: 'auto' | 'manual'; // 🤖 摘要時自動抽取 / ✍️ 手動建立
-  sessionId?: string;    // 來源對話（自動抽取時記錄）
-  characterId?: string;  // 情境隔離：undefined = 只在一般對話觸發；有值 = 只在該角色對話觸發
+  kind?: 'diary';        // 📅 日記：每按一次摘要留下的一筆紀錄；undefined = 一般記憶
+  sessionId?: string;    // 有值 = 只有這一窗讀得到；undefined = 共用
+  characterId?: string;  // 共用記憶的範圍：undefined = 所有一般對話；有值 = 該角色的所有對話
   createdAt: number;
   updatedAt: number;
 }

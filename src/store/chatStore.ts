@@ -201,6 +201,7 @@ export const useChatStore = create<ChatState>((set) => ({
               summary,
               summaryUpdatedAt: Date.now(),
               summaryUpToMessageId: upToMessageId,
+              diaryStarted: true,
             }
           : s,
       );
