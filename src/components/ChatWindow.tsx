@@ -14,6 +14,8 @@ import { estimateTokens } from '../utils/tokens';
 import { diaryOf, formatDate } from '../utils/entryGroups';
 import { sendMessage, summarizeChat, extractMemories } from '../utils/openrouter';
 import { downloadMarkdown } from '../utils/export';
+import { fileToDataUrl } from '../utils/characterCard';
+import { shrinkImage } from '../utils/imageResize';
 import MessageBubble from './MessageBubble';
 import ErrorBoundary from './ErrorBoundary';
 import type { Message, MessageContent } from '../types';
@@ -222,18 +224,12 @@ export default function ChatWindow() {
         if (noVision.some((k) => settings.selectedModel.toLowerCase().includes(k))) {
           setError('此模型可能不支援圖片辨識。建議改用 Claude 或 GPT-4o 等支援視覺的模型。');
         }
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          setAttachments((prev) => [
-            ...prev,
-            {
-              file,
-              type: 'image',
-              preview: e.target?.result as string,
-            },
-          ]);
-        };
-        reader.readAsDataURL(file);
+        try {
+          const preview = await shrinkImage(await fileToDataUrl(file));
+          setAttachments((prev) => [...prev, { file, type: 'image', preview }]);
+        } catch {
+          setError(`「${file.name}」這張圖片讀不出來，請換成 JPG 或 PNG 再試一次。`);
+        }
       } else if (file.type === 'application/pdf') {
         try {
           const pdfjsLib = await import('pdfjs-dist');

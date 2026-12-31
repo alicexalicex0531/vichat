@@ -9,6 +9,7 @@ const SUITES = [
   './messageContent.test.mjs',
   './requestParams.test.mjs',
   './entryGroups.test.mjs',
+  './storage.test.mjs',
 ];
 
 let total = 0;

@@ -5,7 +5,9 @@ import { clearModelsCache } from '../utils/openrouter';
 import { getActiveProvider } from '../utils/storage';
 import { httpFetch } from '../utils/httpFetch';
 import { detectSafetyRoute, maxTokensParamName, type SafetyRoute } from '../utils/requestParams';
+import { readUsage } from '../utils/storageUsage';
 import ModelSelector from '../components/ModelSelector';
+import StorageUsagePanel from '../components/StorageUsagePanel';
 import type { ApiProvider } from '../types';
 
 export default function SettingsPage() {
@@ -19,6 +21,7 @@ export default function SettingsPage() {
     setActiveProvider,
   } = useSettingsStore();
   const [saved, setSaved] = useState(false);
+  const [usage] = useState(readUsage); // 進設定頁時算一次就夠
   const [testResult, setTestResult] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [revealedKeys, setRevealedKeys] = useState<Set<string>>(new Set());
@@ -448,6 +451,11 @@ export default function SettingsPage() {
             rows={6}
             className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 resize-y focus:outline-none focus:border-violet-500 placeholder-zinc-600"
           />
+        </Section>
+
+        {/* Storage usage */}
+        <Section icon="📊" title={`儲存空間（已用 ${usage.percent}%）`}>
+          <StorageUsagePanel usage={usage} />
         </Section>
 
         {/* Provider-specific quick links */}

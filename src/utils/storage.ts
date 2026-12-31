@@ -19,6 +19,8 @@ const DEFAULT_OPENROUTER_PROVIDER: ApiProvider = {
  * 可以顯示警告橫幅。storage.ts 不反向依賴任何 store，避免循環引用。
  * ------------------------------------------------------------------ */
 
+/** 因空間不足還沒存進去的資料（key → 最新內容）。清空了才算真的沒事。 */
+const unsaved = new Map<string, string>();
 let storageFull = false;
 const storageListeners = new Set<(full: boolean) => void>();
 
@@ -40,13 +42,15 @@ export function onStorageFullChange(fn: (full: boolean) => void): () => void {
 
 /**
  * 所有 store 共用的寫入函式。
- * 成功 → 清除「空間滿」旗標並回傳 true
- * 失敗 → 若是配額問題就升起旗標，回傳 false
+ * 成功 → 順便補存之前沒存進去的資料，全部存好才清除「空間滿」旗標，回傳 true
+ * 失敗 → 若是配額問題就記下內容並升起旗標，回傳 false
  */
 export function safeSetItem(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value);
-    setStorageFull(false);
+    unsaved.delete(key);
+    retryUnsaved();
+    setStorageFull(unsaved.size > 0);
     return true;
   } catch (err) {
     const isQuota =
@@ -55,12 +59,23 @@ export function safeSetItem(key: string, value: string): boolean {
         err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
         err.code === 22);
     if (isQuota) {
+      unsaved.set(key, value);
       setStorageFull(true);
       console.error(`[ViChat] 儲存空間已滿，${key} 寫入失敗`);
     } else {
       console.warn(`[ViChat] ${key} 寫入失敗`, err);
     }
     return false;
+  }
+}
+
+/** 別的資料剛存成功，也許騰出空間了：把之前塞不下的再試一次 */
+function retryUnsaved(): void {
+  for (const [key, value] of unsaved) {
+    try {
+      localStorage.setItem(key, value);
+      unsaved.delete(key);
+    } catch { /* 還是塞不下，留著下次再試 */ }
   }
 }
 
