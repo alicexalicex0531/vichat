@@ -1,12 +1,12 @@
 import { create } from 'zustand';
 import type { MemoryEntry } from '../types';
-import { safeSetItem } from '../utils/storage';
+import { getItem, safeSetItem } from '../utils/kv';
 
 const MEMORY_KEY = 'vi-chat-memories';
 
 function loadEntries(): MemoryEntry[] {
   try {
-    const raw = localStorage.getItem(MEMORY_KEY);
+    const raw = getItem(MEMORY_KEY);
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];

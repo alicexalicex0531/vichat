@@ -1,5 +1,6 @@
 import type { ApiProvider, ChatSession, Settings } from '../types';
 import { sanitizeSessions } from './messageContent.ts';
+import { allItems, getItem, safeSetItem, setItems, usingBigStorage, type Changes } from './kv.ts';
 
 const SESSIONS_KEY = 'vi-chat-sessions';
 const SETTINGS_KEY = 'vi-chat-settings';
@@ -11,92 +12,95 @@ const DEFAULT_OPENROUTER_PROVIDER: ApiProvider = {
   apiKey: '',
 };
 
+export { safeSetItem, isStorageFull, onStorageFullChange } from './kv.ts';
+
 /* ------------------------------------------------------------------ *
- * 儲存空間防護
+ * 對話
  *
- * localStorage 寫入失敗時（多半是空間滿了）絕不可以靜默失敗 —— 使用者
- * 會以為東西存好了，其實沒有。這裡用一個模組層旗標 + 訂閱機制，讓 UI
- * 可以顯示警告橫幅。storage.ts 不反向依賴任何 store，避免循環引用。
+ * 大倉庫模式：一窗一筆（vi-chat-session:<id>）+ 一份順序清單。
+ * 聊天時只重寫那一窗，資料再多也不會變慢；一窗壞掉也不會連累其他窗。
+ * localStorage 模式：維持舊格式（全部放在 vi-chat-sessions）。
  * ------------------------------------------------------------------ */
 
-/** 因空間不足還沒存進去的資料（key → 最新內容）。清空了才算真的沒事。 */
-const unsaved = new Map<string, string>();
-let storageFull = false;
-const storageListeners = new Set<(full: boolean) => void>();
+const INDEX_KEY = 'vi-chat-session-index';
+const SESSION_PREFIX = 'vi-chat-session:';
 
-function setStorageFull(next: boolean): void {
-  if (storageFull === next) return;
-  storageFull = next;
-  storageListeners.forEach((fn) => fn(next));
-}
+/** 上次存進去的樣子。store 每次更新都會換新物件，比對參考就知道哪窗有變 */
+let saved = new Map<string, ChatSession>();
+let savedOrder = '';
+/** 舊格式資料已成功讀進來，第一次存檔時可以換成新格式 */
+let legacyReadable = false;
 
-export function isStorageFull(): boolean {
-  return storageFull;
-}
-
-/** 訂閱儲存空間狀態；回傳取消訂閱函式 */
-export function onStorageFullChange(fn: (full: boolean) => void): () => void {
-  storageListeners.add(fn);
-  return () => storageListeners.delete(fn);
-}
-
-/**
- * 所有 store 共用的寫入函式。
- * 成功 → 順便補存之前沒存進去的資料，全部存好才清除「空間滿」旗標，回傳 true
- * 失敗 → 若是配額問題就記下內容並升起旗標，回傳 false
- */
-export function safeSetItem(key: string, value: string): boolean {
+function parseOrNull(json: string | null): unknown {
   try {
-    localStorage.setItem(key, value);
-    unsaved.delete(key);
-    retryUnsaved();
-    setStorageFull(unsaved.size > 0);
-    return true;
-  } catch (err) {
-    const isQuota =
-      err instanceof DOMException &&
-      (err.name === 'QuotaExceededError' ||
-        err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
-        err.code === 22);
-    if (isQuota) {
-      unsaved.set(key, value);
-      setStorageFull(true);
-      console.error(`[ViChat] 儲存空間已滿，${key} 寫入失敗`);
-    } else {
-      console.warn(`[ViChat] ${key} 寫入失敗`, err);
-    }
-    return false;
+    return json ? JSON.parse(json) : null;
+  } catch {
+    return null;
   }
 }
 
-/** 別的資料剛存成功，也許騰出空間了：把之前塞不下的再試一次 */
-function retryUnsaved(): void {
-  for (const [key, value] of unsaved) {
-    try {
-      localStorage.setItem(key, value);
-      unsaved.delete(key);
-    } catch { /* 還是塞不下，留著下次再試 */ }
+function readSplitSessions(items: Record<string, string>): unknown[] {
+  const index = parseOrNull(items[INDEX_KEY] ?? null);
+  const ids = new Set<string>(Array.isArray(index) ? index : []);
+  // 不在清單上的也撿回來（例如同時開兩個分頁，清單被另一頁蓋掉）
+  for (const k of Object.keys(items)) if (k.startsWith(SESSION_PREFIX)) ids.add(k.slice(SESSION_PREFIX.length));
+
+  const list: unknown[] = [];
+  for (const id of ids) {
+    const session = parseOrNull(items[SESSION_PREFIX + id] ?? null);
+    if (session) list.push(session);
+    else console.warn(`[ViChat] 對話 ${id} 讀不出來，先跳過（原始資料保留）`);
   }
+  return list;
 }
 
 export function loadSessions(): ChatSession[] {
-  try {
-    const raw = localStorage.getItem(SESSIONS_KEY);
-    if (!raw) return [];
-    // 修掉已經存進去的壞訊息（例如 API 回了 content: null 的空殼回覆），
-    // 否則渲染時會丟例外、整個對話頁變空白。正常訊息完全不會被動到。
-    const { sessions, repaired } = sanitizeSessions(JSON.parse(raw));
-    if (repaired > 0) {
-      console.info(`[ViChat] 載入時修復了 ${repaired} 則損壞的訊息`);
-    }
-    return sessions;
-  } catch {
-    return [];
+  const items = allItems();
+  const isSplit = INDEX_KEY in items;
+  const raw = isSplit ? readSplitSessions(items) : parseOrNull(items[SESSIONS_KEY] ?? null);
+  legacyReadable = !isSplit && Array.isArray(raw);
+
+  // 修掉已經存進去的壞訊息（例如 API 回了 content: null 的空殼回覆），
+  // 否則渲染時會丟例外、整個對話頁變空白。正常訊息完全不會被動到。
+  const { sessions, repaired } = sanitizeSessions(raw);
+  if (repaired > 0) console.info(`[ViChat] 載入時修復了 ${repaired} 則損壞的訊息`);
+
+  if (isSplit) {
+    saved = new Map(sessions.map((s) => [s.id, s]));
+    savedOrder = items[INDEX_KEY];
   }
+  return sessions;
 }
 
 export function saveSessions(sessions: ChatSession[]): void {
-  safeSetItem(SESSIONS_KEY, JSON.stringify(sessions));
+  if (!usingBigStorage()) {
+    setItems(new Map([[SESSIONS_KEY, JSON.stringify(sessions)]]));
+    return;
+  }
+  const changes: Changes = new Map();
+  const next = new Map(sessions.map((s) => [s.id, s]));
+  for (const [id, s] of next) {
+    if (saved.get(id) !== s) changes.set(SESSION_PREFIX + id, JSON.stringify(s));
+  }
+  for (const id of saved.keys()) if (!next.has(id)) changes.set(SESSION_PREFIX + id, null);
+  const order = JSON.stringify([...next.keys()]);
+  if (order !== savedOrder) changes.set(INDEX_KEY, order);
+  if (legacyReadable) {
+    changes.set(SESSIONS_KEY, null); // 同一筆交易裡換成新格式，不會只做一半
+    legacyReadable = false;
+  }
+  saved = next;
+  savedOrder = order;
+  if (changes.size > 0) setItems(changes);
+}
+
+/** 全部資料的快照，對話統一成舊格式的一份清單（給備份與用量統計用） */
+export function readSnapshot(): Record<string, string> {
+  const items = allItems();
+  if (!(INDEX_KEY in items)) return items;
+  const sessions = JSON.stringify(readSplitSessions(items));
+  const rest = Object.entries(items).filter(([k]) => k !== INDEX_KEY && !k.startsWith(SESSION_PREFIX));
+  return { ...Object.fromEntries(rest), [SESSIONS_KEY]: sessions };
 }
 
 export function loadSettings(): Settings {
@@ -117,7 +121,7 @@ export function loadSettings(): Settings {
   };
 
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
+    const raw = getItem(SETTINGS_KEY);
     if (!raw) return defaults;
 
     const parsed = JSON.parse(raw);

@@ -1,12 +1,12 @@
 import { create } from 'zustand';
 import type { CharacterCard } from '../types';
-import { safeSetItem } from '../utils/storage';
+import { getItem, safeSetItem } from '../utils/kv';
 
 const CHARACTERS_KEY = 'vi-chat-characters';
 
 function loadCharacters(): CharacterCard[] {
   try {
-    const raw = localStorage.getItem(CHARACTERS_KEY);
+    const raw = getItem(CHARACTERS_KEY);
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];

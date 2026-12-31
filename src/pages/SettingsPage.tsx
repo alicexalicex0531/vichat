@@ -1,11 +1,12 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSettingsStore } from '../store/settingsStore';
 import { clearModelsCache } from '../utils/openrouter';
 import { getActiveProvider } from '../utils/storage';
 import { httpFetch } from '../utils/httpFetch';
 import { detectSafetyRoute, maxTokensParamName, type SafetyRoute } from '../utils/requestParams';
-import { readUsage } from '../utils/storageUsage';
+import { formatSize, readUsage, type StorageUsage } from '../utils/storageUsage';
+import BackupPanel from '../components/BackupPanel';
 import ModelSelector from '../components/ModelSelector';
 import StorageUsagePanel from '../components/StorageUsagePanel';
 import type { ApiProvider } from '../types';
@@ -21,7 +22,8 @@ export default function SettingsPage() {
     setActiveProvider,
   } = useSettingsStore();
   const [saved, setSaved] = useState(false);
-  const [usage] = useState(readUsage); // 進設定頁時算一次就夠
+  const [usage, setUsage] = useState<StorageUsage | null>(null);
+  useEffect(() => { readUsage().then(setUsage); }, []); // 進設定頁時算一次就夠
   const [testResult, setTestResult] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [revealedKeys, setRevealedKeys] = useState<Set<string>>(new Set());
@@ -453,9 +455,10 @@ export default function SettingsPage() {
           />
         </Section>
 
-        {/* Storage usage */}
-        <Section icon="📊" title={`儲存空間（已用 ${usage.percent}%）`}>
-          <StorageUsagePanel usage={usage} />
+        {/* Backup + storage usage */}
+        <Section icon="💾" title={`備份與儲存空間${usage ? `（已用 ${formatSize(usage.used)}）` : ''}`}>
+          <BackupPanel />
+          {usage && <StorageUsagePanel usage={usage} />}
         </Section>
 
         {/* Provider-specific quick links */}

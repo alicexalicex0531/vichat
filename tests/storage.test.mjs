@@ -26,17 +26,20 @@ const quietly = (fn) => {
 
 test('對話存不進去後，別的小東西存成功，警告不會消失', () => quietly(() => {
   data.clear(); limit = 100;
-  eq(safeSetItem('chat', 'x'.repeat(200)), false);
-  eq(safeSetItem('memory', 'ok'), true);
+  safeSetItem('chat', 'x'.repeat(200));
+  eq(isStorageFull(), true);
+  safeSetItem('memory', 'ok');
+  eq(data.get('memory'), 'ok');
   eq(isStorageFull(), true);
 }));
 
 test('騰出空間後，之前沒存到的會自動補存，警告才消失', () => quietly(() => {
   data.clear(); limit = 100;
   safeSetItem('chat', 'c'.repeat(80));
-  eq(safeSetItem('memory', 'm'.repeat(50)), false);
+  safeSetItem('memory', 'm'.repeat(50));
   eq(isStorageFull(), true);
-  eq(safeSetItem('chat', 'c'.repeat(10)), true);
+  safeSetItem('chat', 'c'.repeat(10));
+  eq(data.get('chat'), 'c'.repeat(10));
   eq(data.get('memory'), 'm'.repeat(50), '應自動補存');
   eq(isStorageFull(), false);
 }));

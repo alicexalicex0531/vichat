@@ -1,14 +1,14 @@
-import { formatSize, STORAGE_LIMIT, type StorageUsage } from '../utils/storageUsage';
+import { formatSize, type StorageUsage } from '../utils/storageUsage';
 
 export default function StorageUsagePanel({ usage }: { usage: StorageUsage }) {
-  const { used, percent, parts, topSessions } = usage;
+  const { used, limit, percent, parts, topSessions } = usage;
   const bar = percent >= 90 ? 'bg-red-500' : percent >= 70 ? 'bg-amber-500' : 'bg-violet-500';
   return (
     <div className="space-y-4 text-sm">
       <div>
         <div className="flex justify-between mb-1">
           <span className="text-zinc-300">已用約 {formatSize(used)}</span>
-          <span className="text-zinc-500">上限約 {formatSize(STORAGE_LIMIT)}</span>
+          <span className="text-zinc-500">{limit > 0 && `上限約 ${formatSize(limit)}`}</span>
         </div>
         <div className="h-3 bg-zinc-800 rounded-full overflow-hidden">
           <div className={`h-full ${bar}`} style={{ width: `${Math.max(1, percent)}%` }} />
@@ -16,7 +16,7 @@ export default function StorageUsagePanel({ usage }: { usage: StorageUsage }) {
         <p className={`text-xs mt-2 ${percent >= 70 ? 'text-amber-400' : 'text-zinc-500'}`}>
           {percent >= 70
             ? '⚠️ 快滿了！先「📥 匯出」重要對話，再刪掉有圖片的訊息或舊對話。'
-            : '👍 空間還夠。這是 ViChat 自己的小抽屜，跟手機剩多少空間無關。'}
+            : '👍 空間還夠。放心聊～'}
         </p>
       </div>
 

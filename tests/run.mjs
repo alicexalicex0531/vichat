@@ -10,6 +10,8 @@ const SUITES = [
   './requestParams.test.mjs',
   './entryGroups.test.mjs',
   './storage.test.mjs',
+  './bigStorage.test.mjs',
+  './backup.test.mjs',
 ];
 
 let total = 0;

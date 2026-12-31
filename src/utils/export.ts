@@ -52,52 +52,56 @@ function getSafeFilename(title: string): string {
   return title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 50) || 'chat';
 }
 
-async function exportNative(session: ChatSession, md: string): Promise<void> {
-  const filename = `${getSafeFilename(session.title)}.md`;
+interface TextFile {
+  filename: string;
+  text: string;
+  mime: string;
+  title: string;
+}
 
-  // Write the file to the cache directory
+/** 寫成暫存檔，再開系統的分享選單讓使用者決定存哪裡 */
+async function exportNative({ filename, text, title }: TextFile): Promise<void> {
   const result = await Filesystem.writeFile({
     path: filename,
-    data: md,
+    data: text,
     directory: Directory.Cache,
     encoding: Encoding.UTF8,
   });
-
-  // Open the system share sheet so user can save/send anywhere
-  await Share.share({
-    title: session.title,
-    text: `匯出對話：${session.title}`,
-    url: result.uri,
-    dialogTitle: '匯出對話',
-  });
+  await Share.share({ title, text: title, url: result.uri, dialogTitle: title });
 }
 
-function exportBrowser(session: ChatSession, md: string): void {
-  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+function exportBrowser({ filename, text, mime }: TextFile): void {
+  const blob = new Blob([text], { type: `${mime};charset=utf-8` });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${getSafeFilename(session.title)}.md`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
 
-export async function downloadMarkdown(session: ChatSession): Promise<void> {
-  const md = sessionToMarkdown(session);
+/** 手機開分享選單、電腦直接下載。使用者在手機上取消分享時會丟錯。 */
+export async function exportTextFile(file: TextFile): Promise<void> {
+  if (Capacitor.isNativePlatform()) await exportNative(file);
+  else exportBrowser(file);
+}
 
-  if (Capacitor.isNativePlatform()) {
+export async function downloadMarkdown(session: ChatSession): Promise<void> {
+  const file: TextFile = {
+    filename: `${getSafeFilename(session.title)}.md`,
+    text: sessionToMarkdown(session),
+    mime: 'text/markdown',
+    title: `匯出對話：${session.title}`,
+  };
+  try {
+    await exportTextFile(file);
+  } catch (err) {
+    // If native share fails (e.g. user cancelled), silently ignore
+    console.warn('Native export failed, falling back to browser download:', err);
     try {
-      await exportNative(session, md);
-    } catch (err) {
-      // If native share fails (e.g. user cancelled), silently ignore
-      console.warn('Native export failed, falling back to browser download:', err);
-      try {
-        exportBrowser(session, md);
-      } catch { /* ignore */ }
-    }
-  } else {
-    exportBrowser(session, md);
+      exportBrowser(file);
+    } catch { /* ignore */ }
   }
 }

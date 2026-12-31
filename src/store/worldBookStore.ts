@@ -1,12 +1,12 @@
 import { create } from 'zustand';
 import type { WorldBookEntry } from '../types';
-import { safeSetItem } from '../utils/storage';
+import { getItem, safeSetItem } from '../utils/kv';
 
 const WORLDBOOK_KEY = 'vi-chat-worldbook';
 
 function loadEntries(): WorldBookEntry[] {
   try {
-    const raw = localStorage.getItem(WORLDBOOK_KEY);
+    const raw = getItem(WORLDBOOK_KEY);
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { UserPersona } from '../types';
-import { safeSetItem } from '../utils/storage';
+import { getItem, safeSetItem } from '../utils/kv';
 
 const PERSONAS_KEY = 'vi-chat-personas';
 
@@ -11,7 +11,7 @@ interface PersistedState {
 
 function load(): PersistedState {
   try {
-    const raw = localStorage.getItem(PERSONAS_KEY);
+    const raw = getItem(PERSONAS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       return {
